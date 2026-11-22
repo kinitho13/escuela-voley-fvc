@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Iniciar sesión - Escuela de Vóley</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body{position:relative}
+    body::before{content:"";position:fixed;inset:0;z-index:0;background:url('/static/logo.png') center/min(70vw,600px) no-repeat;opacity:.08;pointer-events:none}
+    body>main{position:relative;z-index:1}
+  </style>
+</head>
+<body class="min-h-screen bg-slate-100 flex items-center justify-center p-4 text-slate-800">
+  <main class="w-full max-w-md rounded-2xl bg-white/95 p-8 shadow-lg">
+    <div class="mb-6 text-center">
+      <img src="/static/logo.png" alt="Logo de la escuela" class="mx-auto mb-4 h-24 w-24 rounded-2xl object-cover shadow-md">
+      <h1 class="text-2xl font-bold">Escuela de Vóley</h1>
+      <p class="mt-1 text-sm text-slate-500">Ingresa para administrar el sistema</p>
+    </div>
+
+    <p id="mensaje" class="mb-4 hidden rounded-lg p-3 text-sm" role="alert"></p>
+
+    <form id="form-login" class="space-y-4">
+      <label class="block text-sm font-medium">Usuario
+        <input id="usuario" name="username" required autocomplete="username" class="mt-1 w-full rounded-xl border border-slate-300 px-4 py-3">
+      </label>
+      <label class="block text-sm font-medium">Contraseña
+        <input id="contrasena" name="password" type="password" required autocomplete="current-password" class="mt-1 w-full rounded-xl border border-slate-300 px-4 py-3">
+      </label>
+      <button class="w-full rounded-xl bg-teal-700 px-4 py-3 font-semibold text-white hover:bg-teal-800" type="submit">Iniciar sesión</button>
+    </form>
+
+    <button id="mostrar-registro" class="mt-5 hidden w-full text-sm font-medium text-teal-700 hover:underline" type="button">Configurar primer administrador</button>
+    <form id="form-registro" class="mt-5 hidden space-y-4 border-t border-slate-100 pt-5">
+      <h2 class="font-semibold">Crear primer administrador</h2>
+      <label class="block text-sm font-medium">Nombre de usuario
+        <input id="nuevo-usuario" required autocomplete="username" class="mt-1 w-full rounded-xl border border-slate-300 px-4 py-3">
+      </label>
+      <label class="block text-sm font-medium">Correo electrónico
+        <input id="nuevo-email" type="email" required autocomplete="email" class="mt-1 w-full rounded-xl border border-slate-300 px-4 py-3">
+      </label>
+      <label class="block text-sm font-medium">Contraseña
+        <input id="nueva-contrasena" type="password" required minlength="8" autocomplete="new-password" class="mt-1 w-full rounded-xl border border-slate-300 px-4 py-3">
+      </label>
+      <div class="flex gap-3">
+        <button id="cancelar-registro" class="w-1/2 rounded-xl border border-slate-300 px-4 py-3" type="button">Cancelar</button>
+        <button class="w-1/2 rounded-xl bg-teal-700 px-4 py-3 font-semibold text-white hover:bg-teal-800" type="submit">Crear cuenta</button>
+      </div>
+    </form>
+  </main>
+
+  <script>
+    const mensaje = document.getElementById('mensaje');
+    const mostrarMensaje = (texto, error = true) => {
+      mensaje.textContent = texto;
+      mensaje.className = `mb-4 rounded-lg p-3 text-sm ${error ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'}`;
+    };
+
+    async function entrar(username, password) {
+      const datos = new URLSearchParams({ username, password });
+      const respuesta = await fetch('/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: datos,
+      });
+      const cuerpo = await respuesta.json();
+      if (!respuesta.ok) throw new Error(cuerpo.detail || 'No se pudo iniciar sesión.');
+      localStorage.setItem('token', cuerpo.access_token);
+      location.replace('/app');
+    }
+
+    document.getElementById('form-login').addEventListener('submit', async event => {
+      event.preventDefault();
+      try {
+        await entrar(
+          document.getElementById('usuario').value.trim(),
+          document.getElementById('contrasena').value,
+        );
+      } catch (error) {
+        mostrarMensaje(error.message);
+      }
+    });
+
+    document.getElementById('mostrar-registro').addEventListener('click', () => {
+      document.getElementById('form-registro').classList.remove('hidden');
+      document.getElementById('mostrar-registro').classList.add('hidden');
+    });
+
+    document.getElementById('cancelar-registro').addEventListener('click', () => {
+      document.getElementById('form-registro').classList.add('hidden');
+      document.getElementById('mostrar-registro').classList.remove('hidden');
+    });
+
+    document.getElementById('form-registro').addEventListener('submit', async event => {
+      event.preventDefault();
+      const username = document.getElementById('nuevo-usuario').value.trim();
+      const password = document.getElementById('nueva-contrasena').value;
+      try {
+        const respuesta = await fetch('/auth/registro', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username,
+            email: document.getElementById('nuevo-email').value.trim(),
+            password,
+          }),
+        });
+        const cuerpo = await respuesta.json();
+        if (!respuesta.ok) throw new Error(cuerpo.detail || 'No se pudo crear el administrador.');
+        await entrar(username, password);
+      } catch (error) {
+        mostrarMensaje(error.message);
+      }
+    });
+
+    window.addEventListener('DOMContentLoaded', async () => {
+      const token = localStorage.getItem('token') || localStorage.getItem('access_token');
+      if (token) {
+        const respuesta = await fetch('/auth/me', { headers: { Authorization: `Bearer ${token}` } });
+        if (respuesta.ok) {
+          location.replace('/app');
+          return;
+        }
+        localStorage.removeItem('token');
+        localStorage.removeItem('access_token');
+      }
+      try {
+        const respuesta = await fetch('/auth/registro/disponible');
+        if (!respuesta.ok) throw new Error('No se pudo consultar el estado inicial del sistema.');
+        const estado = await respuesta.json();
+        document.getElementById('mostrar-registro').classList.toggle('hidden', !estado.disponible);
+      } catch (error) {
+        mostrarMensaje(error.message);
+      }
+    });
+  </script>
+</body>
+</html>

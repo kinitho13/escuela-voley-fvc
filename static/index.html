@@ -1,0 +1,992 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Escuela de Vóley (FVC) - Gestión</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+  .sidebar-transition{transition:width .3s cubic-bezier(.4,0,.2,1)}
+  body{position:relative}
+  body::before{content:"";position:fixed;inset:0;z-index:0;background:url('/static/logo.png') center/min(48vw,520px) no-repeat;opacity:.08;pointer-events:none}
+  body>aside,body>div{position:relative;z-index:1}
+</style>
+<style type="text/tailwindcss">
+@layer components{
+  .inp{@apply w-full border border-slate-200 rounded-xl px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500}
+  .btn-p{@apply bg-teal-600 hover:bg-teal-700 text-white px-4 py-2 rounded-xl text-sm font-medium shadow-sm flex items-center gap-2}
+  .btn-ok{@apply px-4 py-2 text-sm bg-teal-600 text-white rounded-xl hover:bg-teal-700}
+  .btn-no{@apply px-4 py-2 text-sm text-slate-500 hover:bg-slate-100 rounded-xl}
+  .side-btn{@apply w-full flex items-center gap-4 py-3 px-3 rounded-xl transition-all}
+  .card{@apply bg-white/90 p-6 rounded-2xl shadow-sm border border-slate-100}
+  .modal{@apply fixed inset-0 bg-slate-900/50 hidden items-center justify-center z-50}
+  .modal>div{@apply bg-white rounded-2xl p-6 w-full max-w-md shadow-xl space-y-4 max-h-screen overflow-y-auto}
+  .modal .modal-wide{@apply max-w-3xl}
+}
+</style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans antialiased flex h-screen overflow-hidden">
+
+<aside id="sidebar" class="sidebar-transition w-20 bg-teal-600 flex flex-col justify-between py-6 shadow-xl z-30">
+  <div>
+    <div class="flex items-center justify-center mb-8 px-4"><img src="/static/logo.png" alt="Logo de la escuela" class="w-11 h-11 rounded-full object-cover shadow-inner"></div>
+    <nav class="space-y-2 px-3">
+      <button type="button" onclick="switchModule('dashboard')" class="nav-btn side-btn bg-teal-500 text-white" data-target="dashboard"><i class="fa-solid fa-chart-pie text-xl w-6 text-center"></i><span class="sidebar-text hidden font-medium text-sm">Dashboard</span></button>
+      <button type="button" onclick="switchModule('alumnos')" class="nav-btn side-btn text-teal-100 hover:bg-teal-500 hover:text-white" data-target="alumnos"><i class="fa-solid fa-users text-xl w-6 text-center"></i><span class="sidebar-text hidden font-medium text-sm">Estudiantes</span></button>
+      <button type="button" onclick="switchModule('planes')" class="nav-btn side-btn text-teal-100 hover:bg-teal-500 hover:text-white" data-target="planes"><i class="fa-solid fa-tags text-xl w-6 text-center"></i><span class="sidebar-text hidden font-medium text-sm">Planes</span></button>
+      <button type="button" onclick="switchModule('pagos')" class="nav-btn side-btn text-teal-100 hover:bg-teal-500 hover:text-white" data-target="pagos"><i class="fa-solid fa-wallet text-xl w-6 text-center"></i><span class="sidebar-text hidden font-medium text-sm">Pagos (COP)</span></button>
+      <button type="button" onclick="switchModule('reportes')" class="nav-btn side-btn text-teal-100 hover:bg-teal-500 hover:text-white" data-target="reportes"><i class="fa-solid fa-file-excel text-xl w-6 text-center"></i><span class="sidebar-text hidden font-medium text-sm">Reportes</span></button>
+      <button type="button" onclick="switchModule('usuarios')" class="nav-btn side-btn solo-admin hidden text-teal-100 hover:bg-teal-500 hover:text-white" data-target="usuarios"><i class="fa-solid fa-user-gear text-xl w-6 text-center"></i><span class="sidebar-text hidden font-medium text-sm">Usuarios</span></button>
+    </nav>
+  </div>
+  <div class="px-3 space-y-2">
+    <button type="button" onclick="toggleSidebar()" class="side-btn text-teal-100 hover:bg-teal-500 hover:text-white" title="Expandir/Minimizar"><i class="fa-solid fa-bars text-xl w-6 text-center"></i><span class="sidebar-text hidden font-medium text-sm">Minimizar</span></button>
+    <button type="button" onclick="logout()" class="side-btn text-red-200 hover:bg-red-500 hover:text-white" title="Cerrar Sesión"><i class="fa-solid fa-right-from-bracket text-xl w-6 text-center"></i><span class="sidebar-text hidden font-medium text-sm">Cerrar Sesión</span></button>
+  </div>
+</aside>
+
+<div class="flex-1 flex flex-col h-screen overflow-hidden">
+  <header class="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-8 shadow-sm">
+    <h1 id="module-title" class="text-xl font-bold">Dashboard General & Estadísticas</h1>
+    <div class="flex items-center gap-4">
+      <div id="btn-login-status"></div>
+      <img src="/static/logo.png" alt="Logo de la escuela" class="w-9 h-9 rounded-full object-cover">
+    </div>
+  </header>
+
+  <main class="flex-1 overflow-y-auto p-8 bg-slate-50/80">
+
+    <section id="view-dashboard" class="module-view space-y-6">
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-6">
+        <div class="card flex items-center justify-between"><div><p class="text-sm font-medium text-slate-400">Total Alumnos</p><h3 id="stat-alumnos" class="text-2xl font-bold mt-1">0</h3></div><div class="w-12 h-12 rounded-xl bg-teal-50 text-teal-600 flex items-center justify-center text-xl"><i class="fa-solid fa-users"></i></div></div>
+        <div class="card flex items-center justify-between"><div><p class="text-sm font-medium text-slate-400">Planes Registrados</p><h3 id="stat-planes" class="text-2xl font-bold mt-1">0</h3></div><div class="w-12 h-12 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center text-xl"><i class="fa-solid fa-tags"></i></div></div>
+        <div class="card flex items-center justify-between"><div><p class="text-sm font-medium text-slate-400">Pagos Registrados</p><h3 id="stat-pagos" class="text-2xl font-bold mt-1">0</h3></div><div class="w-12 h-12 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center text-xl"><i class="fa-solid fa-wallet"></i></div></div>
+        <div class="card flex items-center justify-between"><div><p class="text-sm font-medium text-slate-400">Ingresos Totales</p><h3 id="stat-ingresos" class="text-2xl font-bold mt-1">$0</h3></div><div class="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-xl"><i class="fa-solid fa-sack-dollar"></i></div></div>
+      </div>
+      <div class="card">
+        <div class="flex flex-wrap items-center justify-between gap-2"><div><h3 class="font-bold">Alertas de pagos y renovaciones</h3><p class="text-xs text-slate-500">Membresías pendientes o que vencen en los próximos 3 días.</p></div><span id="alerta-conteo" class="rounded-full bg-amber-100 px-3 py-1 text-sm font-semibold text-amber-800">0</span></div>
+        <div id="lista-alertas" class="mt-4 divide-y divide-slate-100"><p class="text-sm text-slate-400">Cargando alertas...</p></div>
+      </div>
+      <div class="card"><h3 class="font-bold mb-4">Ingresos por mes (COP)</h3><p id="dashboard-login-hint" class="hidden text-sm text-slate-400">Inicia sesión para consultar pagos e ingresos.</p><canvas id="incomeChart" height="90"></canvas></div>
+    </section>
+
+    <section id="view-alumnos" class="module-view hidden space-y-6">
+      <div class="card flex flex-wrap justify-between items-center gap-4">
+        <div><h2 class="text-lg font-bold">Gestión de Estudiantes</h2><p class="text-sm text-slate-400">Deportistas inscritos en la escuela</p></div>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" onclick="descargarPlantillaExcel()" class="btn-p bg-slate-600 hover:bg-slate-700"><i class="fa-solid fa-download"></i> Plantilla Excel</button>
+          <label for="archivo-estudiantes" class="btn-p cursor-pointer"><i class="fa-solid fa-file-import"></i> Importar Excel</label>
+          <input id="archivo-estudiantes" type="file" accept=".xlsx" class="hidden" onchange="importarAlumnosExcel(event)">
+          <button type="button" onclick="abrirModalAlumno()" class="btn-p"><i class="fa-solid fa-plus"></i> Nuevo Alumno</button>
+          <label for="filtro-estado-alumno" class="sr-only">Filtrar estudiantes por estado</label>
+          <select id="filtro-estado-alumno" onchange="filtrarEstadoAlumno()" class="rounded-xl border border-slate-200 px-3 py-2 text-sm">
+            <option value="">Todos los estados</option><option value="true">Activos</option><option value="false">Inactivos</option>
+          </select>
+        </div>
+        <p class="w-full text-xs text-slate-500">Sube un archivo .xlsx. Documento, Nombre completo y Categoría son obligatorios; puedes descargar la plantilla.</p>
+        <p id="resultado-importacion" class="hidden w-full rounded-lg p-3 text-sm" role="status"></p>
+      </div>
+      <div class="card overflow-x-auto"><table class="w-full text-left border-collapse">
+        <thead><tr class="border-b border-slate-100 text-xs text-slate-400 uppercase"><th class="py-3 px-4">ID</th><th class="py-3 px-4">Documento</th><th class="py-3 px-4">Nombre</th><th class="py-3 px-4">Categoría</th><th class="py-3 px-4">Teléfono</th><th class="py-3 px-4">Estado</th><th class="py-3 px-4 text-right">Acción</th></tr></thead>
+        <tbody id="tabla-alumnos-body" class="text-sm text-slate-600"></tbody></table></div>
+    </section>
+
+    <section id="view-planes" class="module-view hidden space-y-6">
+      <div class="card flex justify-between items-center">
+        <div><h2 class="text-lg font-bold">Planes de Entrenamiento</h2><p class="text-sm text-slate-400">Tarifas y paquetes</p></div>
+        <button type="button" onclick="openModal('modal-plan')" class="btn-p solo-admin hidden"><i class="fa-solid fa-plus"></i> Crear Plan</button>
+      </div>
+      <div class="card"><div id="tabla-planes-container" class="grid grid-cols-1 md:grid-cols-3 gap-4"></div></div>
+    </section>
+
+    <section id="view-pagos" class="module-view hidden space-y-6">
+      <div class="card flex justify-between items-center">
+        <div><h2 class="text-lg font-bold">Control de Pagos (COP)</h2><p class="text-sm text-slate-400">Mensualidades registradas</p></div>
+        <div class="flex gap-2">
+          <button type="button" onclick="abrirModalSuscripcion()" class="btn-p"><i class="fa-solid fa-link"></i> Nueva Suscripción</button>
+          <button type="button" onclick="abrirModalPago()" class="btn-p solo-admin hidden"><i class="fa-solid fa-plus"></i> Registrar Pago</button>
+        </div>
+      </div>
+      <div class="card overflow-x-auto">
+        <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h3 class="font-bold">Membresías y estado de pago</h3>
+          <div class="flex flex-wrap items-center gap-2">
+            <label for="filtro-estado-pago" class="text-sm text-slate-600">Estado de pago</label>
+            <select id="filtro-estado-pago" onchange="filtrarEstadoPago()" class="rounded-xl border border-slate-200 px-3 py-2 text-sm">
+              <option value="">Todos</option><option>Pendiente de pago</option><option>Abono</option><option>Pagada</option><option>Cortesía</option>
+            </select>
+            <button type="button" id="btn-pago-masivo" onclick="abrirModalPagoMasivo()" disabled class="btn-p solo-admin hidden disabled:cursor-not-allowed disabled:opacity-50"><i class="fa-solid fa-money-bill-transfer"></i> Pagar seleccionadas (0)</button>
+          </div>
+        </div>
+        <table class="w-full text-left border-collapse">
+          <thead><tr class="border-b border-slate-100 text-xs text-slate-400 uppercase"><th class="px-3 py-3 solo-admin hidden"><input id="seleccionar-visibles-pago" type="checkbox" onchange="seleccionarVisiblesPago(this.checked)" aria-label="Seleccionar membresías visibles"></th><th class="py-3 px-4">Alumno</th><th class="py-3 px-4">Plan</th><th class="py-3 px-4">Desde</th><th class="py-3 px-4">Válida hasta</th><th class="py-3 px-4">Estado de pago</th><th class="py-3 px-4">Vigencia</th><th class="py-3 px-4">Saldo</th><th class="py-3 px-4 text-right">Acción</th></tr></thead>
+          <tbody id="tabla-suscripciones-body" class="text-sm text-slate-600"></tbody>
+        </table>
+      </div>
+      <div class="card overflow-x-auto"><table class="w-full text-left border-collapse">
+        <thead><tr class="border-b border-slate-100 text-xs text-slate-400 uppercase"><th class="py-3 px-4">Fecha</th><th class="py-3 px-4">Periodo pagado</th><th class="py-3 px-4">Alumno</th><th class="py-3 px-4">Plan</th><th class="py-3 px-4">Método</th><th class="py-3 px-4">Monto</th><th class="py-3 px-4 text-right">Acción</th></tr></thead>
+        <tbody id="tabla-pagos-body" class="text-sm text-slate-600"></tbody></table></div>
+    </section>
+
+    <section id="view-reportes" class="module-view hidden space-y-6">
+      <div class="card">
+        <h2 class="text-lg font-bold">Reportes y respaldos</h2>
+        <p class="mt-1 text-sm text-slate-500">Descarga reportes de gestión o una copia local de los datos del sistema.</p>
+        <p id="resumen-reportes" class="mt-4 text-sm text-slate-600">Cargando resumen...</p>
+        <div class="mt-5 flex flex-wrap gap-3">
+          <button type="button" onclick="descargarReporteExcel()" class="btn-p"><i class="fa-solid fa-file-excel"></i> Reporte Excel</button>
+          <button type="button" onclick="descargarRespaldo()" class="btn-p solo-admin hidden bg-slate-600 hover:bg-slate-700"><i class="fa-solid fa-shield-halved"></i> Descargar respaldo JSON</button>
+        </div>
+        <p class="solo-admin hidden mt-3 text-xs text-slate-500">El respaldo incluye estudiantes, membresías, pagos, planes, usuarios y registros históricos. No contiene hashes de contraseñas.</p>
+      </div>
+    </section>
+
+    <section id="view-usuarios" class="module-view hidden space-y-6">
+      <div class="card flex flex-wrap items-center justify-between gap-4">
+        <div><h2 class="text-lg font-bold">Usuarios del sistema</h2><p class="text-sm text-slate-500">Los colaboradores pueden gestionar estudiantes y membresías, pero no administrar pagos ni cuentas.</p></div>
+        <button type="button" onclick="abrirModalUsuario()" class="btn-p"><i class="fa-solid fa-user-plus"></i> Crear usuario</button>
+      </div>
+      <div class="card overflow-x-auto"><table class="w-full text-left">
+        <thead><tr class="border-b border-slate-100 text-xs uppercase text-slate-400"><th class="py-3 px-4">Usuario</th><th class="py-3 px-4">Correo</th><th class="py-3 px-4">Rol</th><th class="py-3 px-4">Estado</th><th class="py-3 px-4 text-right">Acciones</th></tr></thead>
+        <tbody id="tabla-usuarios-body" class="text-sm text-slate-600"></tbody>
+      </table></div>
+    </section>
+
+  </main>
+</div>
+
+<!-- MODALES -->
+<div id="modal-alumno" class="modal"><div>
+  <h3 id="titulo-modal-alumno" class="text-lg font-bold">Registrar Nuevo Alumno</h3>
+  <form onsubmit="guardarAlumno(event)" id="form-alumno" class="space-y-3">
+    <input type="hidden" id="alumno-id">
+    <input type="text" id="documento-alumno" placeholder="Documento" required class="inp">
+    <input type="text" id="nombre-alumno" placeholder="Nombre completo" required class="inp">
+    <input type="text" id="categoria-alumno" list="lista-categorias" placeholder="Categoría (ej. Sub-14)" required class="inp">
+    <datalist id="lista-categorias"><option value="Infantil"><option value="Juvenil"><option value="Mayores"></datalist>
+    <input type="date" id="nacimiento-alumno" class="inp" title="Fecha de nacimiento">
+    <input type="text" id="telefono-alumno" placeholder="Teléfono" class="inp">
+    <input type="text" id="acudiente-alumno" placeholder="Nombre del acudiente" class="inp">
+    <input type="text" id="tel-acudiente-alumno" placeholder="Teléfono del acudiente" class="inp">
+    <div class="flex justify-end gap-2 pt-2"><button type="button" onclick="closeModal('modal-alumno')" class="btn-no">Cancelar</button><button id="btn-guardar-alumno" type="submit" class="btn-ok">Guardar</button></div>
+  </form>
+</div></div>
+
+<div id="modal-plan" class="modal"><div>
+  <h3 class="text-lg font-bold">Crear Plan</h3>
+  <form onsubmit="crearPlan(event)" id="form-plan" class="space-y-3">
+    <input type="text" id="nombre-plan" placeholder="Nombre del plan" required class="inp">
+    <input type="text" id="desc-plan" placeholder="Descripción" class="inp">
+    <input type="number" id="precio-plan" placeholder="Precio (COP)" min="0" step="1000" required class="inp">
+    <input type="number" id="duracion-plan" placeholder="Duración (días)" min="1" required class="inp">
+    <div class="flex justify-end gap-2 pt-2"><button type="button" onclick="closeModal('modal-plan')" class="btn-no">Cancelar</button><button type="submit" class="btn-ok">Guardar</button></div>
+  </form>
+</div></div>
+
+<div id="modal-suscripcion" class="modal"><div>
+  <h3 id="titulo-modal-suscripcion" class="text-lg font-bold">Nueva Suscripción</h3>
+  <form onsubmit="crearSuscripcion(event)" id="form-suscripcion" class="space-y-3">
+    <input type="hidden" id="suscripcion-id">
+    <select id="sus-alumno" required class="inp"></select>
+    <select id="sus-plan" required class="inp"></select>
+    <input type="date" id="sus-inicio" required class="inp">
+    <div class="flex justify-end gap-2 pt-2"><button type="button" onclick="closeModal('modal-suscripcion')" class="btn-no">Cancelar</button><button id="btn-guardar-suscripcion" type="submit" class="btn-ok">Guardar</button></div>
+  </form>
+</div></div>
+
+<div id="modal-pago" class="modal"><div>
+  <h3 class="text-lg font-bold">Registrar Pago</h3>
+  <form onsubmit="crearPago(event)" id="form-pago" class="space-y-3">
+    <select id="pago-suscripcion" onchange="autoMonto()" required class="inp"></select>
+    <input type="number" id="pago-monto" placeholder="Monto (COP)" min="1" step="1" required class="inp">
+    <input type="date" id="pago-fecha" required class="inp">
+    <select id="pago-metodo" class="inp"><option>Efectivo</option><option>Transferencia</option><option>Nequi</option><option>Daviplata</option><option>Tarjeta</option></select>
+    <input type="text" id="pago-referencia" placeholder="Referencia (opcional)" class="inp">
+    <div class="flex justify-end gap-2 pt-2"><button type="button" onclick="closeModal('modal-pago')" class="btn-no">Cancelar</button><button type="submit" class="btn-ok">Guardar</button></div>
+  </form>
+</div></div>
+
+<div id="modal-pago-masivo" class="modal"><div class="modal-wide">
+  <h3 class="text-lg font-bold">Registrar pagos masivos</h3>
+  <p id="resumen-pago-masivo" class="text-sm text-slate-600"></p>
+  <div id="lista-pago-masivo" class="max-h-56 overflow-y-auto rounded-xl border border-slate-100 text-sm"></div>
+  <form id="form-pago-masivo" onsubmit="registrarPagoMasivo(event)" class="space-y-3">
+    <div class="grid gap-3 sm:grid-cols-2">
+      <label class="text-sm">Fecha de pago<input id="fecha-pago-masivo" type="date" required class="inp"></label>
+      <label class="text-sm">Método de pago<select id="metodo-pago-masivo" class="inp"><option>Efectivo</option><option>Transferencia</option><option>Nequi</option><option>Daviplata</option><option>Tarjeta</option></select></label>
+    </div>
+    <input id="referencia-pago-masivo" type="text" maxlength="100" placeholder="Referencia (opcional)" class="inp">
+    <p class="text-xs text-slate-500">Se registrará el saldo completo de cada membresía como un pago individual.</p>
+    <div class="flex justify-end gap-2"><button type="button" onclick="closeModal('modal-pago-masivo')" class="btn-no">Cancelar</button><button type="submit" class="btn-ok">Confirmar pagos</button></div>
+  </form>
+</div></div>
+
+<div id="modal-historial" class="modal"><div class="modal-wide">
+  <div class="flex items-start justify-between gap-3"><div><h3 id="historial-titulo" class="text-lg font-bold">Historial del estudiante</h3><p id="historial-subtitulo" class="text-sm text-slate-500"></p></div><button type="button" onclick="closeModal('modal-historial')" class="btn-no" aria-label="Cerrar">Cerrar</button></div>
+  <div><h4 class="mb-2 font-semibold">Membresías</h4><div id="historial-membresias" class="overflow-x-auto text-sm"></div></div>
+  <div><h4 class="mb-2 font-semibold">Pagos</h4><div id="historial-pagos" class="overflow-x-auto text-sm"></div></div>
+</div></div>
+
+<div id="modal-recibo" class="modal"><div class="modal-wide">
+  <div class="flex items-center justify-between gap-3"><h3 class="text-lg font-bold">Recibo de pago</h3><div class="flex gap-2"><button type="button" onclick="imprimirReciboVista()" class="btn-ok"><i class="fa-solid fa-print"></i> Imprimir / Guardar PDF</button><button type="button" onclick="closeModal('modal-recibo')" class="btn-no">Cerrar</button></div></div>
+  <iframe id="recibo-frame" title="Vista previa del recibo" class="h-[70vh] w-full rounded-xl border border-slate-200 bg-white"></iframe>
+</div></div>
+
+<div id="modal-usuario" class="modal"><div>
+  <h3 id="titulo-modal-usuario" class="text-lg font-bold">Crear usuario</h3>
+  <form id="form-usuario" onsubmit="guardarUsuario(event)" class="space-y-3">
+    <input id="usuario-id" type="hidden">
+    <input id="usuario-nombre" type="text" placeholder="Nombre de usuario" autocomplete="off" required maxlength="50" class="inp">
+    <input id="usuario-email" type="email" placeholder="Correo electrónico" autocomplete="email" required maxlength="100" class="inp">
+    <select id="usuario-rol" class="inp"><option value="colaborador">Colaborador</option><option value="administrador">Administrador</option></select>
+    <label id="usuario-activo-wrap" class="hidden items-center gap-2 text-sm"><input id="usuario-activo" type="checkbox" checked> Cuenta activa</label>
+    <input id="usuario-password" type="password" placeholder="Contraseña (mínimo 8 caracteres)" autocomplete="new-password" minlength="8" maxlength="72" class="inp">
+    <p id="usuario-password-hint" class="text-xs text-slate-500">La cuenta colaboradora no puede registrar ni eliminar pagos.</p>
+    <div class="flex justify-end gap-2 pt-2"><button type="button" onclick="closeModal('modal-usuario')" class="btn-no">Cancelar</button><button type="submit" class="btn-ok">Guardar</button></div>
+  </form>
+</div></div>
+
+<script>
+/* ===== UTILIDADES ===== */
+let sidebarExpanded = false, incomeChart = null, currentUser = null, usuariosActuales = [];
+let cache = { alumnos: [], planes: [], pagos: [], suscripciones: [] };
+const membresiasSeleccionadasPago = new Set();
+
+const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ESC[c]);
+const cop = n => '$' + Number(n || 0).toLocaleString('es-CO') + ' COP';
+const hoy = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+const dia = f => String(f ?? '').slice(0, 10);
+const getToken = () => localStorage.getItem('token') || localStorage.getItem('access_token') || '';
+const lista = (d, k) => Array.isArray(d) ? d : (d?.items || d?.[k] || []);
+const nomAlumno = a => a?.nombre_completo || a?.nombre || 'Sin nombre';
+const sumarDias = (f, n) => { const d = new Date(f + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+
+function actualizarEstadoAuth() {
+  const b = document.getElementById('btn-login-status');
+  if (currentUser) {
+    b.className = 'text-xs px-3 py-1.5 rounded-full bg-emerald-100 text-emerald-700 font-medium';
+    b.innerHTML = `<i class="fa-solid fa-circle-check mr-1"></i>${esc(currentUser.username)} · ${currentUser.rol === 'administrador' ? 'Administrador' : 'Colaborador'}`;
+  } else {
+    b.className = 'text-xs px-3 py-1.5 rounded-full bg-amber-100 text-amber-700 hover:bg-amber-200 font-medium cursor-pointer';
+    b.innerHTML = '<i class="fa-solid fa-key mr-1"></i> Iniciar Sesión API';
+  }
+}
+
+const esAdministrador = () => currentUser?.rol === 'administrador';
+
+function aplicarPermisosInterfaz() {
+  document.querySelectorAll('.solo-admin').forEach(element => element.classList.toggle('hidden', !esAdministrador()));
+}
+
+/* ===== API ===== */
+class ApiError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+
+async function api(path, method = 'GET', body = null) {
+  const headers = { 'Content-Type': 'application/json' };
+  const t = getToken(); if (t) headers.Authorization = 'Bearer ' + t;
+  let res;
+  try { res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined }); }
+  catch (e) { throw new ApiError(0, 'No hay conexión con el servidor. ¿Está corriendo uvicorn?'); }
+  if (res.status === 401) {
+    localStorage.removeItem('token'); localStorage.removeItem('access_token'); actualizarEstadoAuth();
+    location.replace('/login');
+    throw new ApiError(401, 'Inicia sesión para continuar');
+  }
+  if (!res.ok) {
+    let msg = res.statusText;
+    try {
+      const j = await res.json();
+      const d = j.detail ?? j;
+      msg = Array.isArray(d) ? d.map(x => (x.loc?.slice(1).join('.') || '') + ': ' + x.msg).join(' | ') : (typeof d === 'string' ? d : JSON.stringify(d));
+    } catch (_) {}
+    throw new ApiError(res.status, `(${res.status}) ${msg}`);
+  }
+  return res.status === 204 ? null : await res.json();
+}
+
+function fallo(prefijo, e) {
+  console.error(e);
+  if (e.status === 401) { location.replace('/login'); }
+  else alert(prefijo + ': ' + e.message);
+}
+const msgVista = e => e.status === 401
+  ? `<span class="text-amber-600 font-medium">Inicia sesión (botón superior) para ver estos datos.</span>`
+  : `<span class="text-red-500">${esc(e.message)}</span>`;
+
+function logout() {
+  localStorage.removeItem('token'); localStorage.removeItem('access_token');
+  location.replace('/login');
+}
+
+/* ===== NAVEGACIÓN ===== */
+function toggleSidebar() {
+  sidebarExpanded = !sidebarExpanded;
+  const sb = document.getElementById('sidebar');
+  sb.classList.toggle('w-20', !sidebarExpanded); sb.classList.toggle('w-64', sidebarExpanded);
+  document.querySelectorAll('.sidebar-text').forEach(t => t.classList.toggle('hidden', !sidebarExpanded));
+}
+
+function switchModule(id) {
+  if (id === 'usuarios' && !esAdministrador()) return;
+  document.querySelectorAll('.module-view').forEach(el => el.classList.add('hidden'));
+  document.getElementById('view-' + id)?.classList.remove('hidden');
+  document.querySelectorAll('.nav-btn').forEach(b => {
+    const on = b.dataset.target === id;
+    b.classList.toggle('bg-teal-500', on); b.classList.toggle('text-white', on); b.classList.toggle('text-teal-100', !on);
+  });
+  const t = { dashboard: 'Dashboard General & Estadísticas', alumnos: 'Módulo de Estudiantes', planes: 'Módulo de Planes', pagos: 'Pagos y membresías (COP)', reportes: 'Reportes y respaldos', usuarios: 'Usuarios del sistema' };
+  document.getElementById('module-title').innerText = t[id] || 'Sistema FVC';
+  ({ dashboard: actualizarDashboard, alumnos: cargarAlumnos, planes: cargarPlanes, pagos: cargarPagos, reportes: cargarReportes, usuarios: cargarUsuarios })[id]?.();
+}
+
+const openModal = id => { const m = document.getElementById(id); m.classList.remove('hidden'); m.classList.add('flex'); };
+const closeModal = id => { const m = document.getElementById(id); m.classList.add('hidden'); m.classList.remove('flex'); };
+document.addEventListener('keydown', e => { if (e.key === 'Escape') ['modal-alumno', 'modal-plan', 'modal-suscripcion', 'modal-pago', 'modal-pago-masivo', 'modal-historial', 'modal-recibo', 'modal-usuario'].forEach(closeModal); });
+
+/* ===== ALUMNOS ===== */
+async function cargarAlumnos() {
+  const tb = document.getElementById('tabla-alumnos-body');
+  tb.innerHTML = `<tr><td colspan="7" class="py-4 text-center text-slate-400">Cargando...</td></tr>`;
+  try {
+    cache.alumnos = lista(await api('/alumnos/'), 'alumnos');
+    document.getElementById('stat-alumnos').innerText = cache.alumnos.length;
+    filtrarEstadoAlumno();
+  } catch (e) { console.error(e); tb.innerHTML = `<tr><td colspan="7" class="py-4 text-center">${msgVista(e)}</td></tr>`; }
+}
+
+function filtrarEstadoAlumno() {
+  const estado = document.getElementById('filtro-estado-alumno').value;
+  const alumnos = cache.alumnos.filter(alumno => estado === '' || String(alumno.activo) === estado);
+  const tb = document.getElementById('tabla-alumnos-body');
+  tb.innerHTML = alumnos.length ? alumnos.map(a => `
+      <tr class="border-b border-slate-50 hover:bg-slate-50/50">
+        <td class="py-3 px-4 font-medium text-slate-800">#${esc(a.id)}</td>
+        <td class="py-3 px-4">${esc(a.documento || 'N/A')}</td>
+        <td class="py-3 px-4 font-semibold">${esc(nomAlumno(a))}</td>
+        <td class="py-3 px-4"><span class="px-2 py-1 bg-teal-50 text-teal-700 rounded-lg text-xs">${esc(a.categoria || 'N/A')}</span></td>
+        <td class="py-3 px-4">${esc(a.telefono || 'N/A')}</td>
+        <td class="py-3 px-4"><span class="px-2 py-1 rounded-lg text-xs ${a.activo ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}">${a.activo ? 'Activo' : 'Inactivo'}</span></td>
+        <td class="py-3 px-4 text-right whitespace-nowrap">
+          <button type="button" onclick="verHistorialAlumno(${Number(a.id)})" class="text-indigo-600 hover:text-indigo-800 mr-3" title="Ver historial"><i class="fa-solid fa-clock-rotate-left"></i></button>
+          <button type="button" onclick="abrirModalAlumno(${Number(a.id)})" class="text-teal-600 hover:text-teal-800 mr-3" title="Editar alumno"><i class="fa-solid fa-pen"></i></button>
+          <button type="button" onclick="cambiarEstadoAlumno(${Number(a.id)}, ${!a.activo})" class="${a.activo ? 'text-amber-600 hover:text-amber-800' : 'text-emerald-600 hover:text-emerald-800'} mr-3" title="${a.activo ? 'Desactivar' : 'Activar'} estudiante" aria-label="${a.activo ? 'Desactivar' : 'Activar'} ${esc(nomAlumno(a))}"><i class="fa-solid ${a.activo ? 'fa-user-slash' : 'fa-user-check'}"></i></button>
+          <button type="button" onclick="eliminar('alumnos',${Number(a.id)})" class="text-red-400 hover:text-red-600" title="Eliminar alumno"><i class="fa-solid fa-trash"></i></button>
+        </td>
+      </tr>`).join('') : `<tr><td colspan="7" class="py-4 text-center text-slate-400">${cache.alumnos.length ? 'No hay estudiantes con ese estado.' : 'No hay alumnos registrados.'}</td></tr>`;
+}
+
+async function cambiarEstadoAlumno(id, activo) {
+  const alumno = cache.alumnos.find(item => Number(item.id) === Number(id));
+  if (!alumno) return;
+  const accion = activo ? 'activar' : 'desactivar';
+  if (!confirm(`¿Deseas ${accion} a ${nomAlumno(alumno)}?`)) return;
+  try {
+    const actualizado = await api(`/alumnos/${id}/estado`, 'PATCH', { activo });
+    cache.alumnos = cache.alumnos.map(item => Number(item.id) === Number(id) ? actualizado : item);
+    filtrarEstadoAlumno();
+  } catch (e) { fallo('No se pudo cambiar el estado del estudiante', e); }
+}
+
+async function verHistorialAlumno(id) {
+  const estudiante = cache.alumnos.find(alumno => Number(alumno.id) === Number(id));
+  document.getElementById('historial-titulo').textContent = estudiante ? nomAlumno(estudiante) : 'Historial del estudiante';
+  document.getElementById('historial-subtitulo').textContent = 'Cargando membresías y pagos...';
+  openModal('modal-historial');
+  try {
+    const historial = await api(`/alumnos/${id}/historial`);
+    const membresias = historial.membresias || [];
+    const pagos = historial.pagos || [];
+    document.getElementById('historial-subtitulo').textContent = `${historial.alumno.documento} · ${historial.alumno.categoria}`;
+    document.getElementById('historial-membresias').innerHTML = membresias.length
+      ? `<table class="w-full"><thead><tr class="text-left text-xs text-slate-400"><th class="p-2">Plan</th><th class="p-2">Periodo</th><th class="p-2">Vigencia</th><th class="p-2">Pago</th><th class="p-2">Saldo</th></tr></thead><tbody>${membresias.map(m => `<tr class="border-t"><td class="p-2">${esc(cache.planes.find(p => Number(p.id) === Number(m.plan_id))?.nombre || 'Plan')}</td><td class="p-2">${esc(dia(m.fecha_inicio))} — ${esc(dia(m.fecha_fin))}</td><td class="p-2">${esc(m.estado)}</td><td class="p-2">${esc(m.estado_pago)}</td><td class="p-2">${cop(m.saldo_pendiente)}</td></tr>`).join('')}</tbody></table>`
+      : '<p class="text-sm text-slate-400">Sin membresías registradas.</p>';
+    document.getElementById('historial-pagos').innerHTML = pagos.length
+      ? `<table class="w-full"><thead><tr class="text-left text-xs text-slate-400"><th class="p-2">Fecha</th><th class="p-2">Plan</th><th class="p-2">Método</th><th class="p-2">Referencia</th><th class="p-2">Monto</th></tr></thead><tbody>${pagos.map(p => `<tr class="border-t"><td class="p-2">${esc(dia(p.fecha_pago))}</td><td class="p-2">${esc(p.plan)}</td><td class="p-2">${esc(p.metodo_pago)}</td><td class="p-2">${esc(p.referencia || '—')}</td><td class="p-2 font-semibold">${cop(p.monto)}</td></tr>`).join('')}</tbody></table>`
+      : '<p class="text-sm text-slate-400">Sin pagos registrados.</p>';
+  } catch (e) {
+    document.getElementById('historial-subtitulo').textContent = e.message;
+    document.getElementById('historial-membresias').innerHTML = '';
+    document.getElementById('historial-pagos').innerHTML = '';
+  }
+}
+
+function abrirModalAlumno(alumnoId = null) {
+  const alumno = cache.alumnos.find(a => Number(a.id) === Number(alumnoId));
+  const form = document.getElementById('form-alumno');
+  form.reset();
+  document.getElementById('alumno-id').value = alumno?.id || '';
+  document.getElementById('titulo-modal-alumno').innerText = alumno ? 'Editar Alumno' : 'Registrar Nuevo Alumno';
+  document.getElementById('btn-guardar-alumno').innerText = alumno ? 'Guardar cambios' : 'Guardar';
+  if (alumno) {
+    document.getElementById('documento-alumno').value = alumno.documento || '';
+    document.getElementById('nombre-alumno').value = alumno.nombre_completo || '';
+    document.getElementById('categoria-alumno').value = alumno.categoria || '';
+    document.getElementById('nacimiento-alumno').value = dia(alumno.fecha_nacimiento);
+    document.getElementById('telefono-alumno').value = alumno.telefono || '';
+    document.getElementById('acudiente-alumno').value = alumno.nombre_acudiente || '';
+    document.getElementById('tel-acudiente-alumno').value = alumno.telefono_acudiente || '';
+  }
+  openModal('modal-alumno');
+}
+
+async function guardarAlumno(ev) {
+  ev.preventDefault();
+  const v = id => document.getElementById(id).value.trim();
+  const body = { documento: v('documento-alumno'), nombre_completo: v('nombre-alumno'), categoria: v('categoria-alumno') };
+  // Opcionales: solo se envían si tienen valor (una fecha vacía "" daría 422)
+  const opc = { fecha_nacimiento: v('nacimiento-alumno'), telefono: v('telefono-alumno'), nombre_acudiente: v('acudiente-alumno'), telefono_acudiente: v('tel-acudiente-alumno') };
+  Object.entries(opc).forEach(([k, val]) => { if (val) body[k] = val; });
+  try {
+    const alumnoId = v('alumno-id');
+    await api(alumnoId ? `/alumnos/${alumnoId}` : '/alumnos/', alumnoId ? 'PUT' : 'POST', body);
+    closeModal('modal-alumno'); document.getElementById('form-alumno').reset(); cargarAlumnos();
+  } catch (e) { fallo('Error al registrar alumno', e); }
+}
+
+async function descargarPlantillaExcel() {
+  try {
+    const response = await fetch('/alumnos/plantilla-excel', {
+      headers: { Authorization: `Bearer ${getToken()}` },
+    });
+    if (response.status === 401) {
+      localStorage.removeItem('token'); localStorage.removeItem('access_token');
+      location.replace('/login');
+      return;
+    }
+    if (!response.ok) throw new Error('No se pudo descargar la plantilla.');
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    link.href = url; link.download = 'plantilla_estudiantes.xlsx'; link.click();
+    URL.revokeObjectURL(url);
+  } catch (e) { fallo('Error con la plantilla', e); }
+}
+
+async function importarAlumnosExcel(event) {
+  const input = event.currentTarget;
+  const archivo = input.files[0];
+  if (!archivo) return;
+  const resultado = document.getElementById('resultado-importacion');
+  resultado.className = 'w-full rounded-lg p-3 text-sm bg-slate-100 text-slate-700';
+  resultado.textContent = 'Importando estudiantes...';
+  try {
+    const form = new FormData();
+    form.append('archivo', archivo);
+    const response = await fetch('/alumnos/importar-excel', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${getToken()}` },
+      body: form,
+    });
+    const cuerpo = await response.json();
+    if (response.status === 401) {
+      localStorage.removeItem('token'); localStorage.removeItem('access_token');
+      location.replace('/login');
+      return;
+    }
+    if (!response.ok) throw new Error(cuerpo.detail || 'No se pudo importar el archivo.');
+    const errores = cuerpo.errores || [];
+    resultado.className = `w-full rounded-lg p-3 text-sm ${errores.length ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800'}`;
+    resultado.innerHTML = `<strong>Importados: ${Number(cuerpo.importados)}. Filas con error: ${Number(cuerpo.con_error)}.</strong>${errores.length ? `<ul class="mt-2 list-disc pl-5">${errores.slice(0, 8).map(x => `<li>Fila ${Number(x.fila)}: ${esc(x.error)}</li>`).join('')}</ul>${errores.length > 8 ? '<p class="mt-1">Se muestran los primeros 8 errores.</p>' : ''}` : ''}`;
+    await cargarAlumnos();
+  } catch (e) {
+    resultado.className = 'w-full rounded-lg p-3 text-sm bg-red-50 text-red-700';
+    resultado.textContent = e.message;
+  } finally {
+    input.value = '';
+  }
+}
+
+/* ===== PLANES ===== */
+async function cargarPlanes() {
+  const box = document.getElementById('tabla-planes-container');
+  box.innerHTML = `<p class="text-slate-400">Cargando...</p>`;
+  try {
+    cache.planes = lista(await api('/planes/'), 'planes');
+    document.getElementById('stat-planes').innerText = cache.planes.length;
+    box.innerHTML = cache.planes.length ? cache.planes.map(p => `
+      <div class="border border-slate-100 rounded-xl p-4 bg-slate-50/50 flex flex-col justify-between">
+        <div><h4 class="font-bold text-slate-800">${esc(p.nombre || 'Plan')}</h4><p class="text-xs text-slate-400 mt-1">${esc(p.descripcion || 'Sin descripción')}</p><p class="text-xs text-slate-500 mt-1"><i class="fa-regular fa-clock"></i> ${esc(p.duracion_dias ?? '—')} días</p></div>
+        <div class="mt-4 flex justify-between items-center"><span class="text-teal-600 font-bold">${cop(p.precio)}</span>
+        ${esAdministrador() ? `<button type="button" onclick="eliminar('planes',${Number(p.id)})" class="text-red-400 hover:text-red-600"><i class="fa-solid fa-trash"></i></button>` : ''}</div>
+      </div>`).join('') : `<p class="text-slate-400">No hay planes creados todavía.</p>`;
+  } catch (e) { console.error(e); box.innerHTML = `<p>${msgVista(e)}</p>`; }
+}
+
+async function crearPlan(ev) {
+  ev.preventDefault();
+  try {
+    await api('/planes/', 'POST', {
+      nombre: document.getElementById('nombre-plan').value.trim(),
+      descripcion: document.getElementById('desc-plan').value.trim(),
+      precio: Number(document.getElementById('precio-plan').value),
+      duracion_dias: Number(document.getElementById('duracion-plan').value)
+    });
+    closeModal('modal-plan'); document.getElementById('form-plan').reset(); cargarPlanes();
+  } catch (e) { fallo('Error al crear plan', e); }
+}
+
+/* ===== SUSCRIPCIONES ===== */
+async function abrirModalSuscripcion(suscripcionId = null) {
+  try {
+    const [alumnos, planes, suscripciones] = await Promise.all([
+      api('/alumnos/'),
+      api('/planes/'),
+      api('/suscripciones/')
+    ]);
+    cache.alumnos = lista(alumnos, 'alumnos');
+    cache.planes = lista(planes, 'planes');
+    cache.suscripciones = lista(suscripciones, 'suscripciones');
+    if (!cache.alumnos.length || !cache.planes.length) return alert('Primero registra al menos un alumno y un plan.');
+    document.getElementById('sus-alumno').innerHTML = cache.alumnos.map(a => `<option value="${esc(a.id)}">${esc(nomAlumno(a))}</option>`).join('');
+    document.getElementById('sus-plan').innerHTML = cache.planes.map(p => `<option value="${esc(p.id)}">${esc(p.nombre)} — ${cop(p.precio)}</option>`).join('');
+    const suscripcion = cache.suscripciones.find(s => Number(s.id) === Number(suscripcionId));
+    document.getElementById('suscripcion-id').value = suscripcion?.id || '';
+    document.getElementById('titulo-modal-suscripcion').innerText = suscripcion ? 'Editar Membresía' : 'Nueva Suscripción';
+    document.getElementById('btn-guardar-suscripcion').innerText = suscripcion ? 'Guardar cambios' : 'Guardar';
+    document.getElementById('sus-alumno').value = suscripcion?.alumno_id || cache.alumnos[0].id;
+    document.getElementById('sus-plan').value = suscripcion?.plan_id || cache.planes[0].id;
+    document.getElementById('sus-inicio').value = suscripcion ? dia(suscripcion.fecha_inicio) : hoy();
+    openModal('modal-suscripcion');
+  } catch (e) { fallo('No se pudo preparar el formulario', e); }
+}
+
+async function crearSuscripcion(ev) {
+  ev.preventDefault();
+  const plan = cache.planes.find(x => String(x.id) === document.getElementById('sus-plan').value);
+  const inicio = document.getElementById('sus-inicio').value;
+  const suscripcionId = document.getElementById('suscripcion-id').value;
+  try {
+    await api(suscripcionId ? `/suscripciones/${suscripcionId}` : '/suscripciones/', suscripcionId ? 'PUT' : 'POST', {
+      alumno_id: Number(document.getElementById('sus-alumno').value),
+      plan_id: Number(plan.id),
+      fecha_inicio: inicio,
+      fecha_fin: sumarDias(inicio, Number(plan.duracion_dias || 30))
+    });
+    closeModal('modal-suscripcion'); document.getElementById('form-suscripcion').reset();
+    await cargarPagos();
+    alert(suscripcionId ? 'Membresía actualizada.' : 'Suscripción creada.');
+  } catch (e) { fallo('Error al crear la suscripción', e); }
+}
+
+/* ===== PAGOS ===== */
+function renderizarSuscripcionesPago() {
+  const tabla = document.getElementById('tabla-suscripciones-body');
+  const filtro = document.getElementById('filtro-estado-pago').value;
+  const visibles = cache.suscripciones.filter(item => !filtro || item.estado_pago === filtro);
+  tabla.innerHTML = visibles.length ? visibles.map(suscripcion => {
+    const estadoPago = suscripcion.estado_pago;
+    const pagoAlDia = estadoPago === 'Pagada' || estadoPago === 'Cortesía';
+    const vencida = suscripcion.estado === 'Vencida';
+    const saldo = Number(suscripcion.saldo_pendiente) || 0;
+    const seleccionada = membresiasSeleccionadasPago.has(Number(suscripcion.id));
+    const checkbox = esAdministrador() && saldo > 0
+      ? `<td class="px-3 py-3"><input type="checkbox" ${seleccionada ? 'checked' : ''} onchange="actualizarSeleccionPago(${Number(suscripcion.id)}, this.checked)" aria-label="Seleccionar ${esc(nomAlumno(cache.alumnos.find(a => Number(a.id) === Number(suscripcion.alumno_id))))}"></td>`
+      : esAdministrador() ? '<td></td>' : '';
+    return `<tr class="border-b border-slate-50">
+      ${checkbox}
+      <td class="py-3 px-4">${esc(nomAlumno(cache.alumnos.find(a => Number(a.id) === Number(suscripcion.alumno_id))))}</td>
+      <td class="py-3 px-4">${esc(cache.planes.find(plan => Number(plan.id) === Number(suscripcion.plan_id))?.nombre || '—')}</td>
+      <td class="py-3 px-4">${esc(dia(suscripcion.fecha_inicio))}</td>
+      <td class="py-3 px-4">${esc(dia(suscripcion.fecha_fin))}</td>
+      <td class="py-3 px-4"><span class="px-2 py-1 rounded-lg text-xs ${pagoAlDia ? 'bg-emerald-100 text-emerald-700' : estadoPago === 'Abono' ? 'bg-amber-100 text-amber-700' : 'bg-red-100 text-red-700'}">${esc(estadoPago)}</span></td>
+      <td class="py-3 px-4"><span class="px-2 py-1 rounded-lg text-xs ${vencida ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'}">${vencida ? 'Vencida — renovar' : 'Activa'}</span></td>
+      <td class="py-3 px-4">${cop(saldo)}</td>
+      <td class="py-3 px-4 text-right whitespace-nowrap">
+        ${vencida ? `<button type="button" onclick="renovarSuscripcion(${Number(suscripcion.id)})" class="text-teal-600 hover:text-teal-800 mr-3" title="Renovar membresía"><i class="fa-solid fa-rotate"></i></button>` : ''}
+        <button type="button" onclick="abrirModalSuscripcion(${Number(suscripcion.id)})" class="text-teal-600 hover:text-teal-800" title="Editar membresía"><i class="fa-solid fa-pen"></i></button>
+      </td>
+    </tr>`;
+  }).join('') : `<tr><td colspan="${esAdministrador() ? 9 : 8}" class="py-4 text-center text-slate-400">No hay membresías con ese estado de pago.</td></tr>`;
+
+  const idsVisibles = visibles.filter(item => Number(item.saldo_pendiente) > 0).map(item => Number(item.id));
+  const seleccionar = document.getElementById('seleccionar-visibles-pago');
+  seleccionar.checked = idsVisibles.length > 0 && idsVisibles.every(id => membresiasSeleccionadasPago.has(id));
+  seleccionar.indeterminate = idsVisibles.some(id => membresiasSeleccionadasPago.has(id)) && !seleccionar.checked;
+  actualizarBotonPagoMasivo();
+}
+
+function filtrarEstadoPago() {
+  renderizarSuscripcionesPago();
+}
+
+function actualizarSeleccionPago(id, marcada) {
+  if (marcada && !membresiasSeleccionadasPago.has(Number(id)) && membresiasSeleccionadasPago.size >= 100) {
+    alert('Puedes seleccionar hasta 100 membresías por operación.');
+    renderizarSuscripcionesPago();
+    return;
+  }
+  if (marcada) membresiasSeleccionadasPago.add(Number(id));
+  else membresiasSeleccionadasPago.delete(Number(id));
+  renderizarSuscripcionesPago();
+}
+
+function seleccionarVisiblesPago(marcadas) {
+  const filtro = document.getElementById('filtro-estado-pago').value;
+  const candidatas = cache.suscripciones
+    .filter(item => (!filtro || item.estado_pago === filtro) && Number(item.saldo_pendiente) > 0)
+    .map(item => Number(item.id));
+  if (marcadas) {
+    let limiteAlcanzado = false;
+    candidatas.forEach(id => {
+      if (membresiasSeleccionadasPago.has(id)) return;
+      if (membresiasSeleccionadasPago.size >= 100) { limiteAlcanzado = true; return; }
+      membresiasSeleccionadasPago.add(id);
+    });
+    if (limiteAlcanzado) alert('Se seleccionaron hasta 100 membresías; el máximo por operación es 100.');
+  } else {
+    candidatas.forEach(id => membresiasSeleccionadasPago.delete(id));
+  }
+  renderizarSuscripcionesPago();
+}
+
+function actualizarBotonPagoMasivo() {
+  const pendientesSeleccionadas = cache.suscripciones.filter(
+    item => membresiasSeleccionadasPago.has(Number(item.id)) && Number(item.saldo_pendiente) > 0,
+  );
+  const total = pendientesSeleccionadas.reduce((sum, item) => sum + Number(item.saldo_pendiente), 0);
+  const boton = document.getElementById('btn-pago-masivo');
+  boton.disabled = pendientesSeleccionadas.length === 0;
+  boton.textContent = `Pagar seleccionadas (${pendientesSeleccionadas.length})${pendientesSeleccionadas.length ? ` · ${cop(total)}` : ''}`;
+}
+
+async function cargarPagos() {
+  const tb = document.getElementById('tabla-pagos-body');
+  tb.innerHTML = `<tr><td colspan="6" class="py-4 text-center text-slate-400">Cargando...</td></tr>`;
+  try {
+    const [a, p, s, g] = await Promise.all([api('/alumnos/'), api('/planes/'), api('/suscripciones/'), api('/pagos/')]);
+    cache.alumnos = lista(a, 'alumnos'); cache.planes = lista(p, 'planes'); cache.suscripciones = lista(s, 'suscripciones'); cache.pagos = lista(g, 'pagos');
+    const conSaldo = new Set(cache.suscripciones.filter(item => Number(item.saldo_pendiente) > 0).map(item => Number(item.id)));
+    [...membresiasSeleccionadasPago].forEach(id => { if (!conSaldo.has(id)) membresiasSeleccionadasPago.delete(id); });
+    renderizarSuscripcionesPago();
+    const nA = id => nomAlumno(cache.alumnos.find(x => String(x.id) === String(id)));
+    const nP = id => cache.planes.find(x => String(x.id) === String(id))?.nombre || '—';
+    if (!cache.pagos.length) { tb.innerHTML = `<tr><td colspan="7" class="py-4 text-center text-slate-400">No hay pagos registrados.</td></tr>`; return; }
+    const sus = id => cache.suscripciones.find(x => String(x.id) === String(id));
+    const nombreAlumnoPago = id => nA(sus(id)?.alumno_id);
+    const nombrePlanPago = pago => nP(pago.plan_id ?? sus(pago.suscripcion_id)?.plan_id);
+    tb.innerHTML = [...cache.pagos].sort((x, y) => dia(y.fecha_pago).localeCompare(dia(x.fecha_pago))).map(p => `
+      <tr class="border-b border-slate-50 hover:bg-slate-50/50">
+        <td class="py-3 px-4">${esc(dia(p.fecha_pago))}</td><td class="py-3 px-4">${esc(dia(p.periodo_inicio))} — ${esc(dia(p.periodo_fin))}</td><td class="py-3 px-4">${esc(nombreAlumnoPago(p.suscripcion_id))}</td><td class="py-3 px-4">${esc(nombrePlanPago(p))}</td>
+        <td class="py-3 px-4">${esc(p.metodo_pago || '—')}</td><td class="py-3 px-4 font-semibold text-teal-600">${cop(p.monto)}</td>
+        <td class="py-3 px-4 text-right whitespace-nowrap">
+          <button type="button" onclick="imprimirRecibo(${Number(p.id)})" class="mr-3 text-teal-600 hover:text-teal-800" title="Imprimir recibo"><i class="fa-solid fa-receipt"></i></button>
+          ${esAdministrador() ? `<button type="button" onclick="eliminar('pagos',${Number(p.id)})" class="text-red-400 hover:text-red-600" title="Eliminar pago"><i class="fa-solid fa-trash"></i></button>` : ''}
+        </td>
+      </tr>`).join('');
+  } catch (e) { console.error(e); tb.innerHTML = `<tr><td colspan="7" class="py-4 text-center">${msgVista(e)}</td></tr>`; }
+}
+
+async function abrirModalPago() {
+  try {
+    const [a, p, s] = await Promise.all([api('/alumnos/'), api('/planes/'), api('/suscripciones/')]);
+    cache.alumnos = lista(a, 'alumnos'); cache.planes = lista(p, 'planes'); cache.suscripciones = lista(s, 'suscripciones');
+    const pendientes = cache.suscripciones.filter(x => Number(x.saldo_pendiente) > 0);
+    if (!pendientes.length) return alert('No hay saldos pendientes. Crea una membresía o renueva una vencida.');
+    document.getElementById('pago-suscripcion').innerHTML = pendientes.map(x => {
+      const al = nomAlumno(cache.alumnos.find(y => String(y.id) === String(x.alumno_id)));
+      const pl = cache.planes.find(y => String(y.id) === String(x.plan_id))?.nombre || 'Plan';
+      return `<option value="${esc(x.id)}">${esc(al)} — ${esc(pl)} · Saldo ${cop(x.saldo_pendiente)}</option>`;
+    }).join('');
+    document.getElementById('pago-fecha').value = hoy();
+    autoMonto(); openModal('modal-pago');
+  } catch (e) { fallo('No se pudo preparar el formulario', e); }
+}
+
+function autoMonto() {
+  const s = cache.suscripciones.find(x => String(x.id) === document.getElementById('pago-suscripcion').value);
+  if (s) document.getElementById('pago-monto').value = s.saldo_pendiente || 0;
+}
+
+async function renovarSuscripcion(id) {
+  if (!confirm('¿Renovar esta membresía por un nuevo periodo? El saldo del nuevo periodo comenzará pendiente de pago.')) return;
+  try {
+    await api(`/suscripciones/${id}/renovar`, 'POST');
+    await cargarPagos();
+    alert('Membresía renovada. Registra el pago del nuevo periodo para marcarla como pagada.');
+  } catch (e) { fallo('No se pudo renovar la membresía', e); }
+}
+
+async function crearPago(ev) {
+  ev.preventDefault();
+  const body = {
+    suscripcion_id: Number(document.getElementById('pago-suscripcion').value),
+    monto: Number(document.getElementById('pago-monto').value),
+    fecha_pago: document.getElementById('pago-fecha').value,
+    metodo_pago: document.getElementById('pago-metodo').value
+  };
+  const ref = document.getElementById('pago-referencia').value.trim();
+  if (ref) body.referencia = ref;
+  try {
+    await api('/pagos/', 'POST', body);
+    closeModal('modal-pago'); document.getElementById('form-pago').reset();
+    await cargarPagos();
+    await actualizarDashboard();
+  } catch (e) { fallo('Error al registrar el pago', e); }
+}
+
+function abrirModalPagoMasivo() {
+  if (!esAdministrador()) return alert('Solo un administrador puede registrar pagos.');
+  const seleccionadas = cache.suscripciones.filter(
+    item => membresiasSeleccionadasPago.has(Number(item.id)) && Number(item.saldo_pendiente) > 0,
+  );
+  if (!seleccionadas.length) return alert('Selecciona al menos una membresía con saldo pendiente.');
+  const total = seleccionadas.reduce((sum, item) => sum + Number(item.saldo_pendiente), 0);
+  document.getElementById('resumen-pago-masivo').textContent =
+    `${seleccionadas.length} membresías seleccionadas · Total a registrar: ${cop(total)}`;
+  document.getElementById('lista-pago-masivo').innerHTML = `<table class="w-full"><thead><tr class="sticky top-0 bg-slate-50 text-left text-xs text-slate-500"><th class="p-2">Estudiante</th><th class="p-2">Estado</th><th class="p-2 text-right">Saldo completo</th></tr></thead><tbody>${seleccionadas.map(item => {
+    const alumno = cache.alumnos.find(persona => Number(persona.id) === Number(item.alumno_id));
+    const plan = cache.planes.find(opcion => Number(opcion.id) === Number(item.plan_id));
+    return `<tr class="border-t"><td class="p-2">${esc(nomAlumno(alumno))} · ${esc(plan?.nombre || 'Plan')}</td><td class="p-2">${esc(item.estado_pago)}</td><td class="p-2 text-right font-semibold">${cop(item.saldo_pendiente)}</td></tr>`;
+  }).join('')}</tbody></table>`;
+  document.getElementById('fecha-pago-masivo').value = hoy();
+  document.getElementById('referencia-pago-masivo').value = '';
+  openModal('modal-pago-masivo');
+}
+
+async function registrarPagoMasivo(event) {
+  event.preventDefault();
+  const seleccionadas = cache.suscripciones.filter(
+    item => membresiasSeleccionadasPago.has(Number(item.id)) && Number(item.saldo_pendiente) > 0,
+  );
+  if (!seleccionadas.length) return alert('Ya no hay saldos pendientes en las membresías seleccionadas.');
+  const total = seleccionadas.reduce((sum, item) => sum + Number(item.saldo_pendiente), 0);
+  if (!confirm(`¿Registrar ${seleccionadas.length} pagos individuales por un total de ${cop(total)}?`)) return;
+  const referencia = document.getElementById('referencia-pago-masivo').value.trim();
+  const body = {
+    suscripcion_ids: seleccionadas.map(item => Number(item.id)),
+    fecha_pago: document.getElementById('fecha-pago-masivo').value,
+    metodo_pago: document.getElementById('metodo-pago-masivo').value,
+  };
+  if (referencia) body.referencia = referencia;
+  try {
+    const resultado = await api('/pagos/masivo', 'POST', body);
+    closeModal('modal-pago-masivo');
+    membresiasSeleccionadasPago.clear();
+    await cargarPagos();
+    await actualizarDashboard();
+    const omitidos = (resultado.resultados || []).filter(item => item.estado !== 'registrado');
+    const detalle = omitidos.map(item => `${item.alumno || `Membresía ${item.suscripcion_id}`}: ${item.mensaje}`).join('\n');
+    alert(`Pagos registrados: ${resultado.registrados}. Omitidos: ${resultado.omitidos}.${detalle ? `\n\n${detalle}` : ''}`);
+  } catch (e) { fallo('No se pudo completar el pago masivo', e); }
+}
+
+async function imprimirRecibo(id) {
+  try {
+    const response = await fetch(`/pagos/${id}/recibo`, {
+      headers: { Authorization: `Bearer ${getToken()}` },
+    });
+    if (response.status === 401) {
+      localStorage.removeItem('token'); localStorage.removeItem('access_token');
+      location.replace('/login');
+      return;
+    }
+    if (!response.ok) {
+      const error = await response.json();
+      throw new Error(error.detail || 'No se pudo generar el recibo.');
+    }
+    document.getElementById('recibo-frame').srcdoc = await response.text();
+    openModal('modal-recibo');
+  } catch (e) {
+    fallo('Error al generar recibo', e);
+  }
+}
+
+function imprimirReciboVista() {
+  const frame = document.getElementById('recibo-frame');
+  if (frame.contentWindow) frame.contentWindow.print();
+}
+
+async function descargarArchivo(endpoint, filename) {
+  const response = await fetch(endpoint, { headers: { Authorization: `Bearer ${getToken()}` } });
+  if (response.status === 401) {
+    localStorage.removeItem('token'); localStorage.removeItem('access_token');
+    location.replace('/login');
+    return false;
+  }
+  if (!response.ok) {
+    let detail = 'No se pudo descargar el archivo.';
+    try { detail = (await response.json()).detail || detail; } catch (_) {}
+    throw new Error(detail);
+  }
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.href = url; link.download = filename; link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
+}
+
+async function cargarReportes() {
+  try {
+    const [finanzas, membresias] = await Promise.all([
+      api('/reportes/financiero'),
+      api('/reportes/suscripciones-estado'),
+    ]);
+    document.getElementById('resumen-reportes').textContent =
+      `${finanzas.cantidad_pagos_registrados} pagos registrados · ${membresias.suscripciones_activas} membresías activas · ${cop(finanzas.total_ingresos)} recaudados`;
+  } catch (e) {
+    document.getElementById('resumen-reportes').textContent = e.message;
+  }
+}
+
+async function descargarReporteExcel() {
+  try { await descargarArchivo('/reportes/exportar-excel', 'reporte_voley.xlsx'); }
+  catch (e) { fallo('No se pudo descargar el reporte', e); }
+}
+
+async function descargarRespaldo() {
+  if (!esAdministrador()) return alert('Solo un administrador puede descargar respaldos.');
+  try { await descargarArchivo('/respaldos/descargar', 'respaldo_voley.json'); }
+  catch (e) { fallo('No se pudo descargar el respaldo', e); }
+}
+
+async function cargarUsuarios() {
+  const tabla = document.getElementById('tabla-usuarios-body');
+  tabla.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-slate-400">Cargando...</td></tr>';
+  try {
+    usuariosActuales = lista(await api('/usuarios/'), 'usuarios');
+    tabla.innerHTML = usuariosActuales.length ? usuariosActuales.map(usuario => `
+      <tr class="border-t border-slate-100">
+        <td class="p-3 font-medium">${esc(usuario.username)}${Number(usuario.id) === Number(currentUser?.id) ? ' (tú)' : ''}</td>
+        <td class="p-3">${esc(usuario.email)}</td>
+        <td class="p-3">${usuario.rol === 'administrador' ? 'Administrador' : 'Colaborador'}</td>
+        <td class="p-3"><span class="rounded-full px-2 py-1 text-xs ${usuario.activo ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}">${usuario.activo ? 'Activo' : 'Inactivo'}</span></td>
+        <td class="p-3 text-right whitespace-nowrap">
+          <button type="button" onclick="abrirModalUsuario(${Number(usuario.id)})" class="mr-3 text-teal-600" title="Editar usuario"><i class="fa-solid fa-pen"></i></button>
+          ${Number(usuario.id) !== Number(currentUser?.id) ? `<button type="button" onclick="eliminarUsuario(${Number(usuario.id)})" class="text-red-500" title="Eliminar usuario"><i class="fa-solid fa-trash"></i></button>` : ''}
+        </td>
+      </tr>`).join('') : '<tr><td colspan="5" class="p-4 text-center text-slate-400">No hay usuarios registrados.</td></tr>';
+  } catch (e) {
+    tabla.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-red-600">${esc(e.message)}</td></tr>`;
+  }
+}
+
+function abrirModalUsuario(usuarioId = null) {
+  const usuario = usuariosActuales.find(item => Number(item.id) === Number(usuarioId));
+  const formulario = document.getElementById('form-usuario');
+  formulario.reset();
+  document.getElementById('usuario-id').value = usuario?.id || '';
+  document.getElementById('titulo-modal-usuario').textContent = usuario ? 'Editar usuario' : 'Crear usuario';
+  document.getElementById('usuario-nombre').value = usuario?.username || '';
+  document.getElementById('usuario-email').value = usuario?.email || '';
+  document.getElementById('usuario-rol').value = usuario?.rol || 'colaborador';
+  document.getElementById('usuario-activo').checked = usuario?.activo ?? true;
+  document.getElementById('usuario-activo-wrap').classList.toggle('hidden', !usuario);
+  document.getElementById('usuario-activo-wrap').classList.toggle('flex', Boolean(usuario));
+  const password = document.getElementById('usuario-password');
+  password.value = '';
+  password.required = !usuario;
+  password.placeholder = usuario ? 'Nueva contraseña (opcional)' : 'Contraseña (mínimo 8 caracteres)';
+  document.getElementById('usuario-password-hint').textContent = usuario
+    ? 'Deja la contraseña vacía para conservar la actual.'
+    : 'Los colaboradores pueden gestionar estudiantes y membresías, pero no pagos ni cuentas.';
+  openModal('modal-usuario');
+}
+
+async function guardarUsuario(event) {
+  event.preventDefault();
+  const id = document.getElementById('usuario-id').value;
+  const body = {
+    username: document.getElementById('usuario-nombre').value.trim(),
+    email: document.getElementById('usuario-email').value.trim(),
+    rol: document.getElementById('usuario-rol').value,
+  };
+  const password = document.getElementById('usuario-password').value;
+  if (password) body.password = password;
+  if (id) body.activo = document.getElementById('usuario-activo').checked;
+  try {
+    await api(id ? `/usuarios/${id}` : '/usuarios/', id ? 'PUT' : 'POST', body);
+    closeModal('modal-usuario');
+    await cargarUsuarios();
+  } catch (e) { fallo('No se pudo guardar el usuario', e); }
+}
+
+async function eliminarUsuario(id) {
+  if (!confirm('¿Eliminar este usuario? No podrá volver a iniciar sesión.')) return;
+  try {
+    await api(`/usuarios/${id}`, 'DELETE');
+    await cargarUsuarios();
+  } catch (e) { fallo('No se pudo eliminar el usuario', e); }
+}
+
+/* ===== ELIMINAR ===== */
+async function eliminar(recurso, id) {
+  if (!confirm('¿Eliminar este registro?')) return;
+  try {
+    await api(`/${recurso}/${id}`, 'DELETE');
+    ({ alumnos: cargarAlumnos, planes: cargarPlanes, pagos: cargarPagos })[recurso]();
+  } catch (e) { fallo('No se pudo eliminar', e); }
+}
+
+async function cargarAlertas() {
+  const listaAlertas = document.getElementById('lista-alertas');
+  try {
+    const data = await api('/suscripciones/alertas?dias=3');
+    const alertas = data.alertas || [];
+    document.getElementById('alerta-conteo').textContent = String(alertas.length);
+    listaAlertas.innerHTML = alertas.length ? alertas.slice(0, 10).map(alerta => {
+      const vence = alerta.dias_restantes < 0
+        ? `Vencida hace ${Math.abs(alerta.dias_restantes)} días`
+        : alerta.dias_restantes === 0 ? 'Vence hoy' : `Vence en ${alerta.dias_restantes} días`;
+      return `<div class="flex flex-wrap items-center justify-between gap-3 py-3">
+        <div><p class="font-medium">${esc(alerta.alumno)} <span class="text-sm font-normal text-slate-500">· ${esc(alerta.plan)}</span></p>
+        <p class="text-xs text-slate-500">${esc(alerta.motivos.join(' · '))} · ${esc(vence)} (${esc(dia(alerta.fecha_fin))})</p></div>
+        <div class="flex items-center gap-3"><span class="text-sm font-semibold ${Number(alerta.saldo_pendiente) > 0 ? 'text-amber-700' : 'text-slate-500'}">${Number(alerta.saldo_pendiente) > 0 ? `Debe ${cop(alerta.saldo_pendiente)}` : esc(alerta.estado_pago)}</span>
+        <button type="button" onclick="switchModule('pagos')" class="text-sm font-semibold text-teal-700">Ver</button></div>
+      </div>`;
+    }).join('') + (alertas.length > 10 ? `<p class="py-2 text-xs text-slate-500">Se muestran las primeras 10 de ${alertas.length} alertas.</p>` : '')
+      : '<p class="py-3 text-sm text-emerald-700">Sin pagos pendientes ni vencimientos próximos.</p>';
+  } catch (e) {
+    listaAlertas.innerHTML = `<p class="py-3 text-sm text-red-600">${esc(e.message)}</p>`;
+  }
+}
+
+/* ===== DASHBOARD ===== */
+async function actualizarDashboard() {
+  const intentar = async (p, k) => { try { return lista(await api(p), k); } catch (e) { return []; } };
+  [cache.alumnos, cache.planes] = await Promise.all([intentar('/alumnos/', 'alumnos'), intentar('/planes/', 'planes')]);
+  cache.pagos = getToken() ? await intentar('/pagos/', 'pagos') : [];
+  const puedeVerPagos = Boolean(getToken());
+  document.getElementById('stat-alumnos').innerText = cache.alumnos.length;
+  document.getElementById('stat-planes').innerText = cache.planes.length;
+  document.getElementById('stat-pagos').innerText = puedeVerPagos ? cache.pagos.length : '—';
+  document.getElementById('stat-ingresos').innerText = puedeVerPagos
+    ? cop(cache.pagos.reduce((s, x) => s + Number(x.monto || 0), 0))
+    : 'Inicia sesión';
+  document.getElementById('dashboard-login-hint').classList.toggle('hidden', puedeVerPagos);
+  document.getElementById('incomeChart').classList.toggle('hidden', !puedeVerPagos);
+  cargarAlertas();
+  if (!puedeVerPagos) {
+    if (incomeChart) incomeChart.destroy();
+    incomeChart = null;
+    return;
+  }
+  const datos = new Array(12).fill(0), anio = new Date().getFullYear();
+  cache.pagos.forEach(x => {
+    const [y, m] = dia(x.fecha_pago).split('-').map(Number);
+    if (y === anio && m >= 1 && m <= 12) datos[m - 1] += Number(x.monto || 0);
+  });
+  if (incomeChart) incomeChart.destroy();
+  incomeChart = new Chart(document.getElementById('incomeChart').getContext('2d'), {
+    type: 'line',
+    data: { labels: ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'], datasets: [{ label: 'Ingresos COP', data: datos, borderColor: '#0d9488', backgroundColor: 'rgba(13,148,136,0.1)', fill: true, tension: 0.4 }] },
+    options: { responsive: true, plugins: { legend: { display: false } }, scales: { y: { ticks: { callback: v => '$' + v.toLocaleString('es-CO') } } } }
+  });
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  if (!getToken()) {
+    location.replace('/login');
+    return;
+  }
+  api('/auth/me').then(usuario => {
+    currentUser = usuario;
+    aplicarPermisosInterfaz();
+    actualizarEstadoAuth();
+    actualizarDashboard();
+  }).catch(() => location.replace('/login'));
+});
+</script>
+</body>
+</html>
