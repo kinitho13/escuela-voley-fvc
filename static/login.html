@@ -11,22 +11,34 @@
     body.login-page{position:relative;min-height:100dvh;overflow-y:auto;background:radial-gradient(circle at 15% 15%,#1f6f8b 0,transparent 36%),linear-gradient(135deg,#10253a,#0d1b2b);color:#10253a}
     body.login-page::before{content:"";position:fixed;inset:0;z-index:0;background:url('/static/logo.png') center/min(70vw,600px) no-repeat;opacity:.06;pointer-events:none}
     body.login-page>main.login-card{position:relative;z-index:1;width:min(100%,460px);border:1px solid #dce5eb;background:#fff;box-shadow:0 24px 70px #07162466}
-    .login-card h1{color:#10253a;letter-spacing:-.6px}
+    .login-brand{margin-bottom:1.5rem;text-align:center}
+    .login-brand h1{margin:0;color:#10253a;font-size:1.5rem;font-weight:700;letter-spacing:-.6px}
+    .login-brand p{margin:.25rem 0 0;color:#64748b;font-size:.875rem}
     .login-card input{border-color:#cbd6df;background:#f7f9fb;color:#10253a;transition:border-color .15s,box-shadow .15s}
     .login-card input:focus{border-color:#1f6f8b;outline:0;box-shadow:0 0 0 3px #1f6f8b24}
+    .login-brand-logo{display:block;width:4rem;height:4rem;margin:0 auto 1rem;border-radius:1rem;object-fit:cover;box-shadow:0 4px 12px #10253a24}
+    .password-field{position:relative;display:flex;align-items:center;margin-top:.25rem}
+    .password-field input{min-width:0;width:100%;margin-top:0;padding-right:3.25rem}
+    .login-card .password-toggle{position:absolute;right:.35rem;display:grid;width:2.5rem;height:2.5rem;padding:0;border:0;border-radius:.625rem;background:transparent;color:#617786;place-items:center;transition:background .15s,color .15s}
+    .password-toggle svg{width:1.25rem;height:1.25rem;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+    .password-toggle:hover{background:#edf4f6;color:#1f6f8b}
+    .password-toggle:focus-visible{outline:3px solid #1f6f8b55;outline-offset:1px}
+    .password-toggle .eye-off-icon,.password-toggle[aria-pressed=true] .eye-icon{display:none}
+    .password-toggle[aria-pressed=true] .eye-off-icon{display:block}
     .login-card button[type=submit]{border:0;background:linear-gradient(110deg,#1f6f8b,#15536a);box-shadow:0 6px 16px #1f6f8b30;transition:filter .15s,transform .15s}
     .login-card button[type=submit]:hover{filter:brightness(.92);transform:translateY(-1px)}
     #mostrar-restablecimiento,#mostrar-registro,.login-card form button[type=button]{color:#1f6f8b}
     .login-card form button[type=button]{border-radius:12px}
+    @media(min-width:640px){.login-brand-logo{width:6rem;height:6rem}}
     @media(max-height:700px){body.login-page{align-items:flex-start}}
   </style>
 </head>
 <body class="login-page min-h-screen flex items-center justify-center p-4 text-slate-800">
   <main class="login-card w-full max-w-md rounded-2xl bg-white/95 p-5 shadow-lg sm:p-8">
-    <div class="mb-6 text-center">
-      <img src="/static/logo.png" alt="Logo de FVC Volleyball Club Noeud Sportif" class="mx-auto mb-4 h-16 w-16 rounded-2xl object-cover shadow-md sm:h-24 sm:w-24">
+    <div class="login-brand">
+      <img src="/static/logo.png" alt="Logo de FVC Volleyball Club Noeud Sportif" class="login-brand-logo">
       <h1 class="text-2xl font-bold">FVC Volleyball Club Noeud Sportif</h1>
-      <p class="mt-1 text-sm text-slate-500">Ingresa para administrar el sistema</p>
+      <p>Ingresa para administrar el sistema</p>
     </div>
 
     <p id="mensaje" class="mb-4 hidden rounded-lg p-3 text-sm" role="alert"></p>
@@ -35,9 +47,16 @@
       <label class="block text-sm font-medium">Usuario
         <input id="usuario" name="username" required autocomplete="username" class="mt-1 w-full rounded-xl border border-slate-300 px-4 py-3">
       </label>
-      <label class="block text-sm font-medium">Contraseña
-        <input id="contrasena" name="password" type="password" required autocomplete="current-password" class="mt-1 w-full rounded-xl border border-slate-300 px-4 py-3">
-      </label>
+      <div class="login-field">
+        <label for="contrasena" class="block text-sm font-medium">Contraseña</label>
+        <div class="password-field">
+          <input id="contrasena" name="password" type="password" required autocomplete="current-password" class="mt-1 w-full rounded-xl border border-slate-300 px-4 py-3">
+          <button id="toggle-password" class="password-toggle" type="button" aria-label="Mostrar contraseña" title="Mostrar contraseña" aria-controls="contrasena" aria-pressed="false">
+            <svg class="eye-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+            <svg class="eye-off-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m3 3 18 18"/><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"/><path d="M9.9 5.2A10.7 10.7 0 0 1 12 5c6.4 0 10 7 10 7a15.3 15.3 0 0 1-3.1 3.9"/><path d="M6.6 6.6A15.4 15.4 0 0 0 2 12s3.6 7 10 7a10.7 10.7 0 0 0 4-.8"/></svg>
+          </button>
+        </div>
+      </div>
       <button class="w-full rounded-xl bg-teal-700 px-4 py-3 font-semibold text-white hover:bg-teal-800" type="submit">Iniciar sesión</button>
     </form>
 
@@ -118,6 +137,17 @@
       } catch (error) {
         mostrarMensaje(error.message);
       }
+    });
+
+    document.getElementById('toggle-password').addEventListener('click', event => {
+      const password = document.getElementById('contrasena');
+      const button = event.currentTarget;
+      const mostrar = password.type === 'password';
+      const etiqueta = mostrar ? 'Ocultar contraseña' : 'Mostrar contraseña';
+      password.type = mostrar ? 'text' : 'password';
+      button.setAttribute('aria-pressed', String(mostrar));
+      button.setAttribute('aria-label', etiqueta);
+      button.title = etiqueta;
     });
 
     document.getElementById('mostrar-restablecimiento').addEventListener('click', () => {
