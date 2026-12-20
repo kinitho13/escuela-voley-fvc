@@ -35,7 +35,7 @@ from email_service import EmailError, validar_configuracion_smtp
 from routers.auth import alumnos_accesibles, exigir_roles, get_current_user, puede_acceder_alumno
 from routers.suscripciones import actualizar_estados_vencidos, respuestas_suscripciones
 import models
-from categorias import categoria_por_edad_sexo, normalizar_sexo, sexo_desde_categoria
+from categorias import categoria_por_edad_sexo, normalizar_sexo
 
 router = APIRouter(
     prefix="/alumnos",
