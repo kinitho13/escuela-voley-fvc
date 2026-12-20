@@ -3,19 +3,29 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Iniciar sesión - Escuela de Vóley</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <meta name="theme-color" content="#10253a">
+  <title>Iniciar sesión - FVC Volleyball Club Noeud Sportif</title>
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <link rel="stylesheet" href="/static/css/public.css">
   <style>
-    body{position:relative}
-    body::before{content:"";position:fixed;inset:0;z-index:0;background:url('/static/logo.png') center/min(70vw,600px) no-repeat;opacity:.08;pointer-events:none}
-    body>main{position:relative;z-index:1}
+    body.login-page{position:relative;min-height:100dvh;overflow-y:auto;background:radial-gradient(circle at 15% 15%,#1f6f8b 0,transparent 36%),linear-gradient(135deg,#10253a,#0d1b2b);color:#10253a}
+    body.login-page::before{content:"";position:fixed;inset:0;z-index:0;background:url('/static/logo.png') center/min(70vw,600px) no-repeat;opacity:.06;pointer-events:none}
+    body.login-page>main.login-card{position:relative;z-index:1;width:min(100%,460px);border:1px solid #dce5eb;background:#fff;box-shadow:0 24px 70px #07162466}
+    .login-card h1{color:#10253a;letter-spacing:-.6px}
+    .login-card input{border-color:#cbd6df;background:#f7f9fb;color:#10253a;transition:border-color .15s,box-shadow .15s}
+    .login-card input:focus{border-color:#1f6f8b;outline:0;box-shadow:0 0 0 3px #1f6f8b24}
+    .login-card button[type=submit]{border:0;background:linear-gradient(110deg,#1f6f8b,#15536a);box-shadow:0 6px 16px #1f6f8b30;transition:filter .15s,transform .15s}
+    .login-card button[type=submit]:hover{filter:brightness(.92);transform:translateY(-1px)}
+    #mostrar-restablecimiento,#mostrar-registro,.login-card form button[type=button]{color:#1f6f8b}
+    .login-card form button[type=button]{border-radius:12px}
+    @media(max-height:700px){body.login-page{align-items:flex-start}}
   </style>
 </head>
-<body class="min-h-screen bg-slate-100 flex items-center justify-center p-4 text-slate-800">
-  <main class="w-full max-w-md rounded-2xl bg-white/95 p-8 shadow-lg">
+<body class="login-page min-h-screen flex items-center justify-center p-4 text-slate-800">
+  <main class="login-card w-full max-w-md rounded-2xl bg-white/95 p-5 shadow-lg sm:p-8">
     <div class="mb-6 text-center">
-      <img src="/static/logo.png" alt="Logo de la escuela" class="mx-auto mb-4 h-24 w-24 rounded-2xl object-cover shadow-md">
-      <h1 class="text-2xl font-bold">Escuela de Vóley</h1>
+      <img src="/static/logo.png" alt="Logo de FVC Volleyball Club Noeud Sportif" class="mx-auto mb-4 h-16 w-16 rounded-2xl object-cover shadow-md sm:h-24 sm:w-24">
+      <h1 class="text-2xl font-bold">FVC Volleyball Club Noeud Sportif</h1>
       <p class="mt-1 text-sm text-slate-500">Ingresa para administrar el sistema</p>
     </div>
 
@@ -29,6 +39,34 @@
         <input id="contrasena" name="password" type="password" required autocomplete="current-password" class="mt-1 w-full rounded-xl border border-slate-300 px-4 py-3">
       </label>
       <button class="w-full rounded-xl bg-teal-700 px-4 py-3 font-semibold text-white hover:bg-teal-800" type="submit">Iniciar sesión</button>
+    </form>
+
+    <button id="mostrar-restablecimiento" class="mt-4 w-full text-sm font-medium text-teal-700 hover:underline" type="button">Olvidé mi contraseña</button>
+    <form id="form-solicitar-restablecimiento" class="mt-5 hidden space-y-4 border-t border-slate-100 pt-5">
+      <h2 class="font-semibold">Restablecer contraseña</h2>
+      <label class="block text-sm font-medium">Correo de tu cuenta
+        <input id="correo-restablecimiento" type="email" required autocomplete="email" class="mt-1 w-full rounded-xl border border-slate-300 px-4 py-3">
+      </label>
+      <button class="w-full rounded-xl bg-teal-700 px-4 py-3 font-semibold text-white hover:bg-teal-800" type="submit">Enviar instrucciones</button>
+      <button id="volver-login-desde-solicitud" class="w-full text-sm font-medium text-teal-700 hover:underline" type="button">Volver a iniciar sesión</button>
+    </form>
+
+    <form id="form-confirmar-restablecimiento" class="mt-5 hidden space-y-4 border-t border-slate-100 pt-5">
+      <h2 class="font-semibold">Usar contraseña temporal</h2>
+      <label class="block text-sm font-medium">Correo de tu cuenta
+        <input id="correo-restablecimiento-confirmar" type="email" required autocomplete="email" class="mt-1 w-full rounded-xl border border-slate-300 px-4 py-3">
+      </label>
+      <label class="block text-sm font-medium">Contraseña temporal recibida por correo
+        <input id="contrasena-temporal" type="password" required maxlength="100" autocomplete="one-time-code" class="mt-1 w-full rounded-xl border border-slate-300 px-4 py-3">
+      </label>
+      <label class="block text-sm font-medium">Nueva contraseña
+        <input id="contrasena-restablecida" type="password" required minlength="8" maxlength="1024" autocomplete="new-password" class="mt-1 w-full rounded-xl border border-slate-300 px-4 py-3">
+      </label>
+      <label class="block text-sm font-medium">Confirmar contraseña
+        <input id="confirmar-contrasena-restablecida" type="password" required minlength="8" maxlength="1024" autocomplete="new-password" class="mt-1 w-full rounded-xl border border-slate-300 px-4 py-3">
+      </label>
+      <button class="w-full rounded-xl bg-teal-700 px-4 py-3 font-semibold text-white hover:bg-teal-800" type="submit">Guardar contraseña</button>
+      <button id="volver-a-solicitar-restablecimiento" class="w-full text-sm font-medium text-teal-700 hover:underline" type="button">Solicitar otra contraseña temporal</button>
     </form>
 
     <button id="mostrar-registro" class="mt-5 hidden w-full text-sm font-medium text-teal-700 hover:underline" type="button">Configurar primer administrador</button>
@@ -49,7 +87,7 @@
       </div>
     </form>
   </main>
-
+  <script src="/static/js/pwa.js" defer></script>
   <script>
     const mensaje = document.getElementById('mensaje');
     const mostrarMensaje = (texto, error = true) => {
@@ -80,6 +118,81 @@
       } catch (error) {
         mostrarMensaje(error.message);
       }
+    });
+
+    document.getElementById('mostrar-restablecimiento').addEventListener('click', () => {
+      document.getElementById('form-login').classList.add('hidden');
+      document.getElementById('mostrar-restablecimiento').classList.add('hidden');
+      document.getElementById('form-solicitar-restablecimiento').classList.remove('hidden');
+      mensaje.classList.add('hidden');
+    });
+
+    document.getElementById('volver-login-desde-solicitud').addEventListener('click', () => {
+      document.getElementById('form-solicitar-restablecimiento').classList.add('hidden');
+      document.getElementById('form-login').classList.remove('hidden');
+      document.getElementById('mostrar-restablecimiento').classList.remove('hidden');
+      mensaje.classList.add('hidden');
+    });
+
+    document.getElementById('form-solicitar-restablecimiento').addEventListener('submit', async event => {
+      event.preventDefault();
+      try {
+        const respuesta = await fetch('/auth/password-reset/request', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: document.getElementById('correo-restablecimiento').value.trim() }),
+        });
+        const cuerpo = await respuesta.json();
+        if (!respuesta.ok) throw new Error(cuerpo.detail || 'No se pudo enviar el correo.');
+        document.getElementById('form-solicitar-restablecimiento').classList.add('hidden');
+        document.getElementById('form-confirmar-restablecimiento').classList.remove('hidden');
+        document.getElementById('correo-restablecimiento-confirmar').value =
+          document.getElementById('correo-restablecimiento').value.trim();
+        mostrarMensaje(cuerpo.mensaje, false);
+      } catch (error) {
+        mostrarMensaje(error.message);
+      }
+    });
+
+    document.getElementById('form-confirmar-restablecimiento').addEventListener('submit', async event => {
+      event.preventDefault();
+      const password = document.getElementById('contrasena-restablecida').value;
+      if (password !== document.getElementById('confirmar-contrasena-restablecida').value) {
+        mostrarMensaje('Las contraseñas no coinciden.');
+        return;
+      }
+      if (new TextEncoder().encode(password).length > 1024) {
+        mostrarMensaje('La contraseña no puede superar 1024 bytes.');
+        return;
+      }
+      try {
+        const respuesta = await fetch('/auth/password-reset/confirm', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: document.getElementById('correo-restablecimiento-confirmar').value.trim(),
+            temporary_password: document.getElementById('contrasena-temporal').value,
+            new_password: password,
+          }),
+        });
+        const cuerpo = await respuesta.json();
+        if (!respuesta.ok) throw new Error(cuerpo.detail || 'No se pudo restablecer la contraseña.');
+        document.getElementById('form-confirmar-restablecimiento').classList.add('hidden');
+        document.getElementById('form-login').classList.remove('hidden');
+        document.getElementById('mostrar-restablecimiento').classList.remove('hidden');
+        history.replaceState(null, '', '/login');
+        mostrarMensaje(cuerpo.mensaje, false);
+      } catch (error) {
+        mostrarMensaje(error.message);
+      }
+    });
+
+    document.getElementById('volver-a-solicitar-restablecimiento').addEventListener('click', () => {
+      document.getElementById('form-confirmar-restablecimiento').classList.add('hidden');
+      document.getElementById('form-solicitar-restablecimiento').classList.remove('hidden');
+      document.getElementById('correo-restablecimiento').value =
+        document.getElementById('correo-restablecimiento-confirmar').value;
+      mensaje.classList.add('hidden');
     });
 
     document.getElementById('mostrar-registro').addEventListener('click', () => {

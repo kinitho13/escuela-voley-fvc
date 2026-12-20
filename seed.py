@@ -1,21 +1,27 @@
-import bcrypt
+import os
+
+from sqlalchemy.exc import SQLAlchemyError
+
 from database import SessionLocal
 import models
+from routers.auth import obtener_password_hash
 
 def run_seed():
     db = SessionLocal()
     try:
-        # 1. Verificar o crear el usuario Administrador por defecto con todos sus campos obligatorios
+        # Create the initial administrator only when an explicit secret is supplied.
         admin_user = db.query(models.UsuarioModel).filter(models.UsuarioModel.username == "admin").first()
         if not admin_user:
-            password_bytes = "Admin302213".encode('utf-8')
-            hashed_bytes = bcrypt.hashpw(password_bytes, bcrypt.gensalt())
-            hashed_password = hashed_bytes.decode('utf-8')
+            password = os.getenv("SEED_ADMIN_PASSWORD", "")
+            if not password:
+                raise RuntimeError(
+                    "Define SEED_ADMIN_PASSWORD para crear la cuenta inicial."
+                )
 
             admin_user = models.UsuarioModel(
                 username="admin",
                 email="admin@fvc.com",
-                hashed_password=hashed_password,
+                hashed_password=obtener_password_hash(password),
                 rol="administrador",
                 activo=True
             )
@@ -38,9 +44,9 @@ def run_seed():
 
         db.commit()
         print("¡Seed data aplicado correctamente en FVC!")
-    except Exception as e:
+    except SQLAlchemyError:
         db.rollback()
-        print(f"Error al aplicar seed data: {e}")
+        raise
     finally:
         db.close()
 

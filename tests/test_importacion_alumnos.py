@@ -1,6 +1,8 @@
 from io import BytesIO
 
 from openpyxl import Workbook, load_workbook
+from routers import alumnos as alumnos_router
+from email_service import EmailDeliveryError
 
 
 def crear_excel(filas):
@@ -14,6 +16,8 @@ def crear_excel(filas):
         "Teléfono",
         "Nombre acudiente",
         "Teléfono acudiente",
+        "Correo deportista",
+        "Correo acudiente",
     ])
     for fila in filas:
         worksheet.append(fila)
@@ -23,7 +27,26 @@ def crear_excel(filas):
     return archivo
 
 
-def test_importa_excel_y_reporta_filas_duplicadas_o_invalidas(client, auth_headers):
+def test_importa_excel_crea_accesos_y_reporta_filas_duplicadas_o_invalidas(
+    client, auth_headers, monkeypatch
+):
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
+    monkeypatch.setenv("SMTP_PORT", "587")
+    monkeypatch.setenv("SMTP_USER", "noeudprojet@gmail.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "test-password")
+    enviados = []
+    monkeypatch.setattr(
+        alumnos_router,
+        "enviar_correo_acceso_temporal",
+        lambda usuario, nombre, clave: enviados.append(
+            (usuario.email, usuario.username, clave)
+        ),
+    )
+    monkeypatch.setattr(
+        alumnos_router,
+        "enviar_aviso_acceso_existente",
+        lambda usuario, nombre: enviados.append((usuario.email, usuario.username, None)),
+    )
     existente = client.post(
         "/alumnos/",
         json={"documento": "100", "nombre_completo": "Ya registrado", "categoria": "Juvenil"},
@@ -32,11 +55,11 @@ def test_importa_excel_y_reporta_filas_duplicadas_o_invalidas(client, auth_heade
     assert existente.status_code == 201
 
     archivo = crear_excel([
-        ["100", "Documento existente", "Juvenil", None, None, None, None],
-        ["200", "María Vóley", "Juvenil", "12/05/2011", "3001234567", None, None],
-        ["200", "Documento repetido en archivo", "Mayores", None, None, None, None],
-        ["300", None, "Infantil", None, None, None, None],
-        ["400", "Fecha inválida", "Infantil", 0, None, None, None],
+        ["100", "Documento existente", "Juvenil", None, None, None, None, "existente@example.com", "guardian100@example.com"],
+        ["200", "María Vóley", "Juvenil", "12/05/2011", "3001234567", "Ana Vóley", "3007654321", "maria@example.com", "ana@example.com"],
+        ["200", "Documento repetido en archivo", "Mayores", None, None, None, None, "duplicado@example.com", "guardian-duplicado@example.com"],
+        ["300", None, "Infantil", None, None, None, None, "sin-nombre@example.com", "guardian300@example.com"],
+        ["400", "Fecha inválida", "Infantil", 0, None, None, None, "fecha@example.com", "guardian400@example.com"],
     ])
     response = client.post(
         "/alumnos/importar-excel",
@@ -47,9 +70,34 @@ def test_importa_excel_y_reporta_filas_duplicadas_o_invalidas(client, auth_heade
     assert response.status_code == 200
     assert response.json()["importados"] == 1
     assert response.json()["con_error"] == 4
+    assert response.json()["cuentas_deportistas_creadas"] == 1
+    assert response.json()["cuentas_acudientes_nuevas"] == 1
+    assert response.json()["correos_enviados"] == 2
+    assert [email for email, _, _ in enviados] == ["maria@example.com", "ana@example.com"]
     alumnos = client.get("/alumnos/", headers=auth_headers).json()
     assert [alumno["documento"] for alumno in alumnos] == ["100", "200"]
     assert next(alumno for alumno in alumnos if alumno["documento"] == "200")["fecha_nacimiento"] == "2011-05-12"
+    usuarios = client.get("/usuarios/", headers=auth_headers).json()
+    usuario_deportista = next(item for item in usuarios if item["email"] == "maria@example.com")
+    usuario_acudiente = next(item for item in usuarios if item["email"] == "ana@example.com")
+    assert usuario_deportista["rol"] == "alumno"
+    assert usuario_acudiente["rol"] == "acudiente"
+    assert usuario_deportista["alumno_ids"] == usuario_acudiente["alumno_ids"]
+
+    correo = next(item for item in enviados if item[0] == "maria@example.com")
+    assert client.post(
+        "/token",
+        data={"username": correo[1], "password": correo[2]},
+    ).status_code == 401
+    restablecimiento = client.post(
+        "/auth/password-reset/confirm",
+        json={
+            "email": correo[0],
+            "temporary_password": correo[2],
+            "new_password": "clave-permanente",
+        },
+    )
+    assert restablecimiento.status_code == 200
 
 
 def test_descarga_plantilla_excel(client, auth_headers):
@@ -57,5 +105,91 @@ def test_descarga_plantilla_excel(client, auth_headers):
 
     assert response.status_code == 200
     workbook = load_workbook(BytesIO(response.content), read_only=True)
-    assert next(workbook.active.values)[0:3] == ("Documento", "Nombre completo", "Categoría")
+    encabezados = next(workbook.active.values)
+    assert encabezados[0:4] == (
+        "Documento",
+        "Nombre completo",
+        "Sexo",
+        "Fecha nacimiento",
+    )
+    assert encabezados[-2:] == ("Correo deportista", "Correo acudiente")
     workbook.close()
+
+
+def test_importa_hermanos_con_una_sola_cuenta_de_acudiente(
+    client, auth_headers, monkeypatch
+):
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
+    monkeypatch.setenv("SMTP_PORT", "587")
+    monkeypatch.setenv("SMTP_USER", "noeudprojet@gmail.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "test-password")
+    enviados = []
+    monkeypatch.setattr(
+        alumnos_router,
+        "enviar_correo_acceso_temporal",
+        lambda usuario, nombre, clave: enviados.append(usuario.email),
+    )
+    archivo = crear_excel([
+        ["501", "Deportista Uno", "Infantil", None, None, "Acudiente", None, "uno@example.com", "familia@example.com"],
+        ["502", "Deportista Dos", "Infantil", None, None, "Acudiente", None, "dos@example.com", "familia@example.com"],
+    ])
+
+    respuesta = client.post(
+        "/alumnos/importar-excel",
+        files={
+            "archivo": (
+                "hermanos.xlsx",
+                archivo,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+        headers=auth_headers,
+    )
+
+    assert respuesta.status_code == 200
+    assert respuesta.json()["importados"] == 2
+    assert respuesta.json()["cuentas_acudientes_nuevas"] == 1
+    assert respuesta.json()["correos_enviados"] == 3
+    assert enviados == ["uno@example.com", "familia@example.com", "dos@example.com"]
+    usuarios = client.get("/usuarios/", headers=auth_headers).json()
+    acudiente = next(item for item in usuarios if item["email"] == "familia@example.com")
+    assert len(acudiente["alumno_ids"]) == 2
+
+
+def test_importacion_reporta_fallos_de_correo_sin_borrar_cuentas(
+    client, auth_headers, monkeypatch
+):
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
+    monkeypatch.setenv("SMTP_PORT", "587")
+    monkeypatch.setenv("SMTP_USER", "noeudprojet@gmail.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "test-password")
+
+    def fallar_envio(*args):
+        raise EmailDeliveryError("No se pudo entregar el correo por SMTP.")
+
+    monkeypatch.setattr(alumnos_router, "enviar_correo_acceso_temporal", fallar_envio)
+    archivo = crear_excel([
+        ["601", "Deportista", "Infantil", None, None, "Acudiente", None, "deportista601@example.com", "acudiente601@example.com"],
+    ])
+
+    respuesta = client.post(
+        "/alumnos/importar-excel",
+        files={
+            "archivo": (
+                "fallo-correo.xlsx",
+                archivo,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+        headers=auth_headers,
+    )
+
+    assert respuesta.status_code == 200
+    assert respuesta.json()["importados"] == 1
+    assert respuesta.json()["correos_enviados"] == 0
+    assert len(respuesta.json()["correos_con_error"]) == 2
+    usuarios = client.get("/usuarios/", headers=auth_headers).json()
+    assert {item["email"] for item in usuarios} >= {
+        "deportista601@example.com",
+        "acudiente601@example.com",
+    }

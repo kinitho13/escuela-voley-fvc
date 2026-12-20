@@ -1,0 +1,2115 @@
+import {
+  $$,
+  add,
+  api,
+  CATS,
+  EDITORES,
+  esc,
+  g,
+  hoy,
+  icon,
+  actualizarToken,
+  load,
+  METODOS,
+  NAV,
+  NAV_ACCESOS,
+  NAV_CUENTA,
+  NAV_FINANZAS,
+  NAV_HORAS,
+  NAV_KITS,
+  NAV_PAGO_MANUAL,
+  NAV_SESIONES,
+  post,
+  RUTAS,
+  S,
+  salir,
+  SK,
+  tok,
+  w,
+} from './core.js?v=20261219-3';
+
+const cats=()=>[...new Set([...CATS,...S.al.map(a=>g(a,'categoria')).filter(Boolean)])];
+const TIPOS_DOCUMENTO_DEPORTISTA=[
+  'Documento de identidad',
+  'Registro civil',
+  'Certificado médico',
+  'Afiliación a salud/EPS',
+  'Autorización del acudiente',
+  'Otros documentos',
+];
+const $=s=>document.querySelector(s);
+const rolNombre=rol=>({administrador:'Administrador',entrenador:'Coach',colaborador:'Colaborador',alumno:'Deportista',acudiente:'Acudiente'}[rol]||rol);
+const filtros={
+  alumnos:{texto:'',categoria:'',estado:''},
+  accesos:{texto:'',rol:'',estado:''},
+  pagos:{texto:'',metodo:'',desde:'',hasta:''},
+};
+const evaluacionPorAlumno=new Map();
+const asistenciasExpandido=new Set();
+function cambiarFiltro(grupo,campo,valor){
+  filtros[grupo][campo]=valor;
+  const activo=document.activeElement;
+  const id=activo?.id;
+  const posicion=typeof activo?.selectionStart==='number'?activo.selectionStart:null;
+  render();
+  const control=id&&$('#'+id);
+  if(control){
+    control.focus();
+    if(posicion!==null)control.setSelectionRange(posicion,posicion);
+  }
+}
+function limpiarFiltros(grupo){
+  Object.keys(filtros[grupo]).forEach(campo=>filtros[grupo][campo]='');
+  render();
+}
+const coincide=(texto,...valores)=>!texto||valores.some(valor=>String(valor??'').toLocaleLowerCase().includes(texto.toLocaleLowerCase()));
+const opcionesFiltro=(items,actual)=>items.map(([valor,etiqueta])=>`<option value="${esc(valor)}" ${valor===actual?'selected':''}>${esc(etiqueta)}</option>`).join('');
+function seleccionarEvaluacion(alumnoId,evaluacionId){
+  evaluacionPorAlumno.set(alumnoId,Number(evaluacionId));
+  render();
+}
+function toggleAsistenciaPortal(alumnoId){
+  if(asistenciasExpandido.has(alumnoId))asistenciasExpandido.delete(alumnoId);
+  else asistenciasExpandido.add(alumnoId);
+  render();
+  document.querySelector(`#asistencia-detalle-${alumnoId}`)?.scrollIntoView({
+    block:'nearest',
+    behavior:'smooth',
+  });
+}
+const fechaCorta=valor=>{
+  if(!valor)return'—';
+  const fecha=new Date(`${valor}T12:00:00`);
+  return Number.isNaN(fecha.getTime())?String(valor):new Intl.DateTimeFormat('es-CO',{
+    day:'numeric',month:'long',year:'numeric',
+  }).format(fecha);
+};
+
+/* ---- lógica de alumnos y pagos ---- */
+const nom=a=>g(a,'nombre_completo')||(g(a,'nombre')+' '+g(a,'apellido'));
+const iniciales=a=>{
+  const partes=nom(a).trim().split(/\s+/).filter(Boolean);
+  return ((partes[0]?.[0]||'?')+(partes[1]?.[0]||'')).toUpperCase();
+};
+const avatar=a=>{
+  const url=g(a,'avatar_url');
+  return url
+    ?`<span class="athlete-avatar"><img data-avatar-url="${esc(url)}" alt="${esc(nom(a))}" hidden><span class="avatar-fallback" aria-hidden="true">${esc(iniciales(a))}</span></span>`
+    :`<span class="athlete-avatar athlete-avatar-fallback">${esc(iniciales(a))}</span>`;
+};
+async function cargarAvatarPrivado(img){
+  if(img.dataset.avatarLoaded||!tok())return;
+  const url=new URL(img.dataset.avatarUrl,location.origin);
+  if(url.origin!==location.origin||!url.pathname.startsWith('/alumnos/'))return;
+  img.dataset.avatarLoaded='true';
+  try{
+    const respuesta=await fetch(url,{headers:{Authorization:'Bearer '+tok()},cache:'no-store'});
+    if(respuesta.status===401){salir();return}
+    if(!respuesta.ok)throw new Error('HTTP '+respuesta.status);
+    const imagen=await respuesta.blob();
+    if(!imagen.type.startsWith('image/'))throw new Error('La respuesta no es una imagen.');
+    if(!img.isConnected)return;
+    img.dataset.objectUrl=URL.createObjectURL(imagen);
+    img.src=img.dataset.objectUrl;
+    img.hidden=false;
+    img.parentElement.classList.add('has-avatar');
+  }catch(error){
+    console.warn('No se pudo cargar un avatar privado.',error);
+  }
+}
+function liberarAvatarPrivado(elemento){
+  if(!(elemento instanceof Element))return;
+  const imagenes=[
+    ...(elemento.matches('img[data-avatar-url]')?[elemento]:[]),
+    ...elemento.querySelectorAll('img[data-avatar-url]'),
+  ];
+  for(const img of imagenes){
+    if(img.dataset.objectUrl)URL.revokeObjectURL(img.dataset.objectUrl);
+  }
+}
+new MutationObserver(cambios=>{
+  for(const cambio of cambios){
+    cambio.removedNodes.forEach(liberarAvatarPrivado);
+    for(const nodo of cambio.addedNodes){
+      if(!(nodo instanceof Element))continue;
+      if(nodo.matches('img[data-avatar-url]'))cargarAvatarPrivado(nodo);
+      nodo.querySelectorAll('img[data-avatar-url]').forEach(cargarAvatarPrivado);
+    }
+  }
+}).observe(document.body,{childList:true,subtree:true});
+const act=a=>a.activo!==false;
+const alDe=p=>g(S.su.find(s=>s.id==p.suscripcion_id),'alumno_id');
+const mes=p=>String(g(p,'fecha_pago')).slice(0,7);
+const monto=p=>+g(p,'monto')||0;
+const ultSu=id=>S.su.filter(s=>s.alumno_id==id).sort((a,b)=>String(a.fecha_fin).localeCompare(String(b.fecha_fin))).pop();
+const dias=f=>Math.round((new Date(f+'T12:00')-new Date(hoy()+'T12:00'))/864e5);
+function est(a){
+  const s=ultSu(a.id);if(!s)return['Sin membresía','e','Aún no tiene membresía'];
+  const f=String(s.fecha_fin),d=dias(f),sp=+s.saldo_pendiente||0;
+  if(s.estado_pago=='Cortesía')return['Cortesía','ok','Membresía de cortesía'];
+  if(d<0)return['Vencida','e','Venció el '+f];
+  if(sp>0)return[s.estado_pago=='Abono'?'Abono':'Pendiente','w','Debe '+$$(sp)+' · vence el '+f];
+  return d<=5?['Por vencer','w','Vence el '+f]:['Al día','ok','Pagado hasta el '+f];
+}
+const wa=a=>'https://wa.me/'+String(g(a,'telefono_acudiente','telefono')).replace(/\D/g,'')+'?text='+encodeURIComponent('Hola, te escribimos de la escuela FVC: la mensualidad de '+nom(a)+' está pendiente. ¡Gracias!');
+const porCobrar=()=>S.al.filter(act).map(a=>({a,e:est(a)})).filter(x=>x.e[1]!='ok');
+const pctAs=l=>l.length?Math.round(100*l.filter(x=>x.presente!==false).length/l.length):0;
+const bar=(l,v,t)=>`<div style="margin:10px 0"><div class="r" style="border:0;padding:0"><span>${l}</span><b>${t}</b></div><div class="bar"><i style="width:${v}%"></i></div></div>`;
+
+/* ---- formularios en ventana ---- */
+function F(t,fs,cb){
+  const d=$('#d');
+  d.innerHTML=`<form><h3>${t}</h3>${fs.map(f=>`<label>${f.l}${f.o?`<select name="${f.n}">${f.o.map(o=>`<option value="${o[0]}" ${o[0]==f.v?'selected':''}>${o[1]}</option>`).join('')}</select>`:`<input name="${f.n}" type="${f.t||'text'}" value="${esc(f.v??'')}" ${f.x||''} ${f.r===0?'':'required'}>`}</label>`).join('')}<div class="f"><button class="btn sec" value="x" formnovalidate>Cancelar</button><button class="btn" value="ok">Guardar</button></div></form>`;
+  d.showModal();
+  d.querySelector('form').onsubmit=async e=>{
+    e.preventDefault();if(e.submitter.value!='ok')return d.close();
+    try{await cb(Object.fromEntries(new FormData(e.target)));d.close();render()}catch(x){alert('No se pudo guardar: '+x.message)}
+  };
+  return d;
+}
+const opts=(l,f)=>l.map(x=>[x.id,f(x)]);
+const catSel=(actual='')=>[...new Set([
+  ...(actual&&!CATS.includes(actual)?[actual]:[]),
+  ...CATS,
+])].map(c=>[c,c]);
+const fechaSesion=valor=>new Intl.DateTimeFormat('es-CO',{
+  weekday:'short',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit',
+}).format(new Date(valor));
+const proximaSesion=categoria=>S.sesiones
+  .filter(item=>item.categoria===categoria&&new Date(item.fecha_hora)>=new Date())
+  .sort((a,b)=>new Date(a.fecha_hora)-new Date(b.fecha_hora))[0];
+
+function nuevoAlumno(){F('Nuevo deportista',[{n:'documento',l:'Documento'},{n:'nombre_completo',l:'Nombre completo'},{n:'fecha_nacimiento',l:'Fecha de nacimiento',t:'date',r:0},{n:'sexo',l:'Sexo',o:[['Masculino','Masculino'],['Femenino','Femenino']]},{n:'nombre_acudiente',l:'Nombre del acudiente',r:0},{n:'telefono_acudiente',l:'WhatsApp del acudiente',t:'tel',r:0},{n:'telefono',l:'Teléfono del deportista',t:'tel',r:0}],v=>post('al',{...v,activo:true}))}
+const fechaHoraLocal=fecha=>{
+  if(!fecha)return'';
+  const local=new Date(fecha);
+  local.setMinutes(local.getMinutes()-local.getTimezoneOffset());
+  return local.toISOString().slice(0,16);
+};
+function guardarSesion(datos,id){
+  w();
+  return api(id?`/sesiones/${id}`:'/sesiones/',id?'PUT':'POST',datos)
+    .then(async()=>{await load();render()});
+}
+function nuevaSesion(){
+  const ahora=new Date();
+  const valor=new Date(ahora.getTime()-ahora.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  const fechaInicio=valor.slice(0,10);
+  const hora=valor.slice(11,16);
+  const coaches=(S.usuarios||[]).filter(usuario=>usuario.rol==='entrenador'&&usuario.activo);
+  const d=$('#d');
+  d.innerHTML=`<form id="form-sesiones-masivas"><h3>Programar sesiones</h3>
+    <fieldset><legend>Categorías</legend><div class="check-list">
+      ${catSel().map(([value,label])=>`<label class="check-option"><input type="checkbox" name="categorias" value="${esc(value)}"><span>${esc(label)}</span></label>`).join('')}
+    </div></fieldset>
+    <label>Desde<input name="fecha_inicio" type="date" value="${fechaInicio}" required></label>
+    <label>Hasta<input name="fecha_fin" type="date" value="${fechaInicio}" required></label>
+    <label>Hora<input name="hora" type="time" value="${hora}" required></label>
+    <label>Duración de cada sesión (minutos)<input name="duracion_minutos" type="number" min="15" max="600" step="15" value="60" required></label>
+    <fieldset><legend>Días de la semana</legend><div class="check-list">
+      ${[['0','Lunes'],['1','Martes'],['2','Miércoles'],['3','Jueves'],['4','Viernes'],['5','Sábado'],['6','Domingo']].map(([value,label])=>`<label class="check-option"><input type="checkbox" name="dias_semana" value="${value}"><span>${label}</span></label>`).join('')}
+    </div></fieldset>
+    <label>Coach encargado<select name="coach_id"><option value="">Sin asignar</option>${coaches.map(coach=>`<option value="${coach.id}">${esc(coach.username)}</option>`).join('')}</select></label>
+    <label>Información adicional<input name="descripcion" maxlength="255"></label>
+    <div class="f"><button class="btn sec" value="x" formnovalidate>Cancelar</button><button class="btn" value="ok">Crear sesiones</button></div>
+  </form>`;
+  d.showModal();
+  d.querySelector('form').onsubmit=async e=>{
+    e.preventDefault();
+    if(e.submitter.value!='ok')return d.close();
+    const data=new FormData(e.target);
+    const categorias=[...d.querySelectorAll('[name="categorias"]:checked')].map(input=>input.value);
+    const dias=[...d.querySelectorAll('[name="dias_semana"]:checked')].map(input=>Number(input.value));
+    if(!categorias.length){alert('Selecciona al menos una categoría.');return;}
+    if(!dias.length){alert('Selecciona al menos un día de la semana.');return;}
+    try{
+      w();
+      await api('/sesiones/masivas','POST',{
+        categorias,
+        fecha_inicio:data.get('fecha_inicio'),
+        fecha_fin:data.get('fecha_fin'),
+        hora:data.get('hora'),
+        duracion_minutos:Number(data.get('duracion_minutos')),
+        dias_semana:dias,
+        descripcion:data.get('descripcion'),
+        coach_id:data.get('coach_id')?Number(data.get('coach_id')):null,
+      });
+      await load();
+      d.close();
+      render();
+    }catch(error){alert('No se pudieron crear las sesiones: '+error.message)}
+  };
+}
+function editarSesion(id){
+  const sesion=S.sesiones.find(item=>item.id===id);
+  if(!sesion)return;
+  const coaches=(S.usuarios||[]).filter(usuario=>usuario.rol==='entrenador'&&usuario.activo);
+  F('Editar sesión',[{n:'categoria',l:'Categoría',o:catSel(sesion.categoria),v:sesion.categoria},{n:'fecha_hora',l:'Fecha y hora',t:'datetime-local',v:fechaHoraLocal(sesion.fecha_hora)},{n:'duracion_minutos',l:'Duración (minutos)',t:'number',v:sesion.duracion_minutos||60,x:'min=15 max=600 step=15'},{n:'coach_id',l:'Coach encargado',o:[['','Sin asignar'],...coaches.map(coach=>[String(coach.id),coach.username])],v:String(sesion.coach_id||'')},{n:'descripcion',l:'Información adicional',r:0,v:sesion.descripcion}],datos=>guardarSesion({...datos,duracion_minutos:Number(datos.duracion_minutos),coach_id:datos.coach_id?Number(datos.coach_id):null},id));
+}
+async function eliminarSesion(id){
+  if(!confirm('¿Eliminar esta sesión programada?'))return;
+  try{w();await api(`/sesiones/${id}`,'DELETE');await load();render()}
+  catch(error){alert('No se pudo eliminar la sesión: '+error.message)}
+}
+async function descargarPlantillaDeportistas(){
+  try{
+    const response=await fetch('/alumnos/plantilla-excel',{headers:tok()?{Authorization:'Bearer '+tok()}:{}})
+    if(!response.ok){
+      const body=await response.json().catch(()=>({}))
+      throw new Error(body.detail||'Error '+response.status)
+    }
+    const url=URL.createObjectURL(await response.blob())
+    const link=document.createElement('a')
+    link.href=url
+    link.download='plantilla_deportistas.xlsx'
+    document.body.append(link)
+    link.click()
+    link.remove()
+    setTimeout(()=>URL.revokeObjectURL(url),1000)
+  }catch(error){
+    alert('No se pudo descargar la plantilla: '+error.message)
+  }
+}
+function importarDeportistas(){
+  const d=$('#d')
+  d.innerHTML=`<form id="form-importar-deportistas"><h3>Importar deportistas</h3>
+    <p class="account-description">Carga deportistas desde Excel. Cada fila debe incluir un correo distinto para el deportista y otro para el acudiente; se crearán las cuentas y se enviará a cada uno su clave temporal.</p>
+    <button class="btn sec" type="button" onclick="descargarPlantillaDeportistas()">Descargar plantilla</button>
+    <label class="file-field">Archivo Excel<input name="archivo" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label>
+    <p class="sub">Límite: 5 MB y 2.000 filas. Descarga la plantilla actualizada; los correos deben ser únicos para cada cuenta. Las filas inválidas o duplicadas se informarán.</p>
+    <p id="importar-deportistas-error" class="form-message" role="alert"></p>
+    <div class="f"><button class="btn sec" type="button" id="cancelar-importar-deportistas">Cancelar</button><button class="btn" type="submit">Importar</button></div>
+  </form>`
+  d.showModal()
+  const form=d.querySelector('#form-importar-deportistas')
+  d.querySelector('#cancelar-importar-deportistas').onclick=()=>d.close()
+  form.onsubmit=async event=>{
+    event.preventDefault()
+    const submit=form.querySelector('[type="submit"]')
+    const error=d.querySelector('#importar-deportistas-error')
+    submit.disabled=true
+    error.textContent=''
+    try{
+      w()
+      const response=await fetch('/alumnos/importar-excel',{
+        method:'POST',
+        headers:tok()?{Authorization:'Bearer '+tok()}:{},
+        body:new FormData(form),
+      })
+      const body=await response.json().catch(()=>({}))
+      if(!response.ok)throw new Error(body.detail||'Error '+response.status)
+      await load()
+      d.close()
+      render()
+      const detalles=(body.errores||[]).slice(0,5).map(item=>`Fila ${item.fila}: ${item.error}`).join('\n')
+      const restantes=Math.max(0,(body.errores||[]).length-5)
+      const fallosCorreo=(body.correos_con_error||[]).slice(0,5).map(item=>`Filas ${(item.filas||[]).join(', ')} (${item.cuenta}): ${item.error}`).join('\n')
+      alert(`Importación terminada.\nDeportistas registrados: ${body.importados}.\nCuentas de acudiente nuevas: ${body.cuentas_acudientes_nuevas}.\nCorreos enviados: ${body.correos_enviados}.\nFilas con error: ${body.con_error}.${detalles?'\n\n'+detalles:''}${restantes?`\nY ${restantes} filas con error más.`:''}${fallosCorreo?'\n\nCorreos no enviados:\n'+fallosCorreo:''}`)
+    }catch(errorImportacion){
+      if(errorImportacion!==0)error.textContent='No se pudo importar el archivo: '+errorImportacion.message
+    }finally{
+      submit.disabled=false
+    }
+  }
+}
+function nuevoPlan(){F('Nuevo plan',[{n:'nombre',l:'Nombre del plan'},{n:'descripcion',l:'Descripción (opcional)',r:0},{n:'precio',l:'Precio',t:'number',x:'min=0 step=0.01'},{n:'duracion_dias',l:'Duración en días',t:'number',v:30,x:'min=1 step=1'}],v=>post('pl',{descripcion:v.descripcion,nombre:v.nombre,precio:+v.precio,duracion_dias:+v.duracion_dias}))}
+function editarPlan(id){
+  const seleccionado=S.pl.find(item=>item.id===id);
+  if(!seleccionado)return;
+  const dialog=F('Editar plan · '+g(seleccionado,'nombre'),[
+    {n:'nombre',l:'Nombre del plan',v:g(seleccionado,'nombre')},
+    {n:'descripcion',l:'Descripción (opcional)',v:g(seleccionado,'descripcion'),r:0},
+    {n:'precio',l:'Precio',t:'number',v:precio(seleccionado),x:'min=0 step=0.01'},
+    {n:'duracion_dias',l:'Duración en días',t:'number',v:g(seleccionado,'duracion_dias'),x:'min=1 step=1'},
+  ],async valores=>{
+    w();
+    await api(RUTAS.pl+id,'PUT',{
+      nombre:valores.nombre.trim(),
+      descripcion:valores.descripcion.trim()||null,
+      precio:+valores.precio,
+      duracion_dias:+valores.duracion_dias,
+    });
+    await load();
+  });
+  dialog.querySelector('h3').insertAdjacentHTML(
+    'afterend',
+    '<p class="sub">El precio y la duración nuevos aplican solo a membresías nuevas. Las ya creadas y sus renovaciones conservan sus condiciones.</p>',
+  );
+}
+function siguienteCorte(fecha,dia,inclusivo=true){
+  const [anio,mes,valorDia]=fecha.split('-').map(Number);
+  let candidato=new Date(anio,mes-1,dia,12);
+  const objetivo=new Date(anio,mes-1,valorDia,12);
+  if(candidato<objetivo||(!inclusivo&&candidato.getTime()===objetivo.getTime())){
+    candidato=new Date(anio,mes,dia,12);
+  }
+  return candidato.toISOString().slice(0,10);
+}
+function fechaFinConCorte(fechaInicio,duracion,dia){
+  return siguienteCorte(add(fechaInicio,duracion),Number(dia));
+}
+function asignarPlan(alumnoId){
+  const alumno=S.al.find(item=>item.id===alumnoId);
+  if(!alumno)return;
+  const activa=S.su.find(item=>item.alumno_id===alumnoId&&item.estado==='Activa');
+  if(activa)return alert('Este deportista ya tiene un plan vigente. Registra el pago o espera a que venza antes de asignar otro.');
+  const disponibles=S.pl.filter(item=>item.activo!==false);
+  if(!disponibles.length)return alert('Primero crea un plan activo en la página Planes.');
+  F('Asignar plan · '+nom(alumno),[
+    {n:'plan_id',l:'Plan',o:opts(disponibles,item=>planTxt(item))},
+    {n:'fecha_inicio',l:'Vigente desde',t:'date',v:hoy()},
+    {n:'corte_dia',l:'Fecha de corte mensual',o:[['1','Día 1 de cada mes'],['15','Día 15 de cada mes']]},
+  ],async valores=>{
+    const seleccionado=S.pl.find(item=>item.id==valores.plan_id);
+    if(!seleccionado)throw new Error('El plan seleccionado ya no está disponible.');
+    await post('su',{
+      alumno_id:alumnoId,
+      plan_id:+valores.plan_id,
+      fecha_inicio:valores.fecha_inicio,
+      fecha_fin:fechaFinConCorte(valores.fecha_inicio,seleccionado.duracion_dias,+valores.corte_dia),
+      corte_dia:+valores.corte_dia,
+    });
+  });
+}
+function editarCorteSuscripcion(suscripcionId){
+  const suscripcion=S.su.find(item=>item.id===suscripcionId);
+  if(!suscripcion)return;
+  const dialog=F('Editar fecha de corte y vencimiento',[
+    {n:'corte_dia',l:'Fecha de corte mensual',o:[['1','Día 1 de cada mes'],['15','Día 15 de cada mes']],v:String(suscripcion.corte_dia||1)},
+    {n:'fecha_fin',l:'Fecha de vencimiento',t:'date',v:suscripcion.fecha_fin},
+  ],async valores=>{
+    w();
+    await api(`${RUTAS.su}${suscripcion.id}`,'PUT',{
+      alumno_id:suscripcion.alumno_id,
+      plan_id:suscripcion.plan_id,
+      fecha_inicio:suscripcion.fecha_inicio,
+      fecha_fin:valores.fecha_fin,
+      corte_dia:Number(valores.corte_dia),
+    });
+    await load();
+  });
+  dialog.querySelector('h3').insertAdjacentHTML(
+    'afterend',
+    '<p class="sub">La fecha de vencimiento debe coincidir con el día de corte. Los pagos ya registrados para este periodo conservarán su aplicación al actualizar el periodo.</p>',
+  );
+}
+function nuevoAcceso(){
+  const d=$('#d');
+  const alumnos=S.al.filter(act);
+  const roles=[
+    ['administrador','Administrador'],
+    ['entrenador','Coach'],
+    ['colaborador','Colaborador'],
+    ['alumno','Deportista'],
+    ['acudiente','Acudiente'],
+  ];
+  d.innerHTML=`<form id="form-acceso"><h3>Crear acceso</h3>
+    <label>Tipo de cuenta<select name="rol" id="acceso-rol">${roles.map(([id,nombre])=>`<option value="${id}">${nombre}</option>`).join('')}</select><small>Al elegir Coach aparecerán los campos para cargar su foto, certificación, tarjeta y documento.</small></label>
+    <label>Nombre de usuario<input name="username" required maxlength="50" autocomplete="off"></label>
+    <label>Correo electrónico<input name="email" type="email" required maxlength="100"></label>
+    <label>Contraseña inicial<input name="password" type="password" required minlength="8" maxlength="1024" autocomplete="new-password"></label>
+    <label id="campo-valor-hora" hidden>Valor hora del coach COP<input name="valor_hora" type="number" min="0" step="100" value="0"></label>
+    <fieldset id="documentos-coach" class="link-fieldset" hidden><legend>Documentación obligatoria del coach</legend>
+      <label>Foto<input name="foto" type="file" accept="image/jpeg,image/png"></label>
+      <label>Certificación laboral<input name="certificacion_laboral" type="file" accept="application/pdf,image/jpeg,image/png"></label>
+      <label>Tarjeta de entrenador<input name="tarjeta_entrenador" type="file" accept="application/pdf,image/jpeg,image/png"></label>
+      <label>Copia del documento<input name="documento_identidad" type="file" accept="application/pdf,image/jpeg,image/png"></label>
+      <small>JPG/PNG para la foto; cada documento admite PDF, JPG o PNG, máximo 5 MB.</small>
+    </fieldset>
+    <fieldset id="alumnos-vinculados" class="link-fieldset" hidden><legend>Vincular deportistas ya registrados</legend>
+      <div id="acceso-alumnos" class="check-list"></div>
+      <p id="sin-deportistas" class="empty" hidden>No hay deportistas activos para vincular.</p>
+      <small>Para un acudiente, marca todos los deportistas a su cargo.</small>
+    </fieldset>
+    <label id="opcion-nuevo-deportista" class="check-option" hidden><input id="crear-deportista-ahora" type="checkbox"><span>El deportista aún no está registrado; crear su ficha ahora</span></label>
+    <fieldset id="datos-nuevo-deportista" class="link-fieldset" hidden><legend>Datos del deportista</legend>
+      <label>Documento<input name="documento_deportista" maxlength="20"></label>
+      <label>Nombre completo<input name="nombre_deportista" maxlength="120"></label>
+      <label>Sexo<select name="sexo_deportista" required><option value="">Selecciona el sexo</option><option value="Masculino">Masculino</option><option value="Femenino">Femenino</option></select></label>
+      <label>Fecha de nacimiento<input name="fecha_nacimiento_deportista" type="date"></label>
+      <label>Teléfono del deportista<input name="telefono_deportista" type="tel" maxlength="20"></label>
+      <label>Nombre del acudiente (opcional)<input name="nombre_acudiente_deportista" maxlength="120"></label>
+      <label>Teléfono del acudiente (opcional)<input name="telefono_acudiente_deportista" type="tel" maxlength="20"></label>
+    </fieldset>
+    <p id="acceso-error" class="empty" role="alert"></p>
+    <div class="f"><button class="btn sec" value="x" formnovalidate>Cancelar</button><button class="btn" value="ok">Crear acceso</button></div>
+  </form>`;
+  d.showModal();
+  const form=d.querySelector('#form-acceso');
+  const rol=form.elements.rol;
+  const lista=d.querySelector('#acceso-alumnos');
+  const vinculo=d.querySelector('#alumnos-vinculados');
+  const opcionNuevo=d.querySelector('#opcion-nuevo-deportista');
+  const checkboxNuevo=d.querySelector('#crear-deportista-ahora');
+  const datosNuevo=d.querySelector('#datos-nuevo-deportista');
+  const documentosCoach=d.querySelector('#documentos-coach');
+  const campoValorHora=d.querySelector('#campo-valor-hora');
+  const actualizarVinculo=()=>{
+    const seleccionados=new Set([...lista.querySelectorAll('input:checked')].map(input=>input.value));
+    const necesitaVinculo=['alumno','acudiente'].includes(rol.value);
+    vinculo.hidden=!necesitaVinculo;
+    opcionNuevo.hidden=rol.value!=='acudiente';
+    documentosCoach.hidden=rol.value!=='entrenador';
+    campoValorHora.hidden=rol.value!=='entrenador';
+    form.elements.valor_hora.required=rol.value==='entrenador';
+    for(const input of documentosCoach.querySelectorAll('input[type="file"]')){
+      input.required=rol.value==='entrenador';
+    }
+    lista.innerHTML=alumnos.map(a=>`<label class="check-option"><input type="${rol.value==='acudiente'?'checkbox':'radio'}" name="alumno_ids" value="${a.id}" ${seleccionados.has(String(a.id))?'checked':''}><span><b>${nom(a)}</b><small>${g(a,'categoria')}</small></span></label>`).join('');
+    d.querySelector('#sin-deportistas').hidden=alumnos.length>0;
+    if(rol.value!=='acudiente')checkboxNuevo.checked=false;
+    datosNuevo.hidden=rol.value!=='acudiente'||!checkboxNuevo.checked;
+    for(const input of datosNuevo.querySelectorAll('[name="documento_deportista"],[name="nombre_deportista"],[name="sexo_deportista"]')){
+      input.required=!datosNuevo.hidden;
+    }
+  };
+  rol.addEventListener('change',actualizarVinculo);
+  checkboxNuevo.addEventListener('change',actualizarVinculo);
+  actualizarVinculo();
+  let accesoCreado=null;
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    if(e.submitter.value!=='ok')return d.close();
+    const error=d.querySelector('#acceso-error');
+    const alumno_ids=['alumno','acudiente'].includes(rol.value)
+      ? [...lista.querySelectorAll('input:checked')].map(input=>Number(input.value))
+      : [];
+    if(rol.value==='alumno'&&alumno_ids.length!==1){
+      error.textContent='Selecciona un deportista para vincular a esta cuenta.';
+      return;
+    }
+    if(rol.value==='acudiente'&&!alumno_ids.length&&!checkboxNuevo.checked){
+      error.textContent='Marca al menos un deportista o registra uno nuevo.';
+      return;
+    }
+    const data=new FormData(form);
+    const payload={
+      username:data.get('username').trim(),
+      email:data.get('email').trim(),
+      password:data.get('password'),
+      rol:rol.value,
+      alumno_ids,
+      valor_hora:rol.value==='entrenador'?Number(data.get('valor_hora')||0):0,
+    };
+    if(checkboxNuevo.checked){
+      payload.nuevo_deportista={
+        documento:data.get('documento_deportista').trim(),
+        nombre_completo:data.get('nombre_deportista').trim(),
+        sexo:data.get('sexo_deportista'),
+      };
+      for(const [campo,nombre] of [
+        ['fecha_nacimiento_deportista','fecha_nacimiento'],
+        ['telefono_deportista','telefono'],
+        ['nombre_acudiente_deportista','nombre_acudiente'],
+        ['telefono_acudiente_deportista','telefono_acudiente'],
+      ]){
+        const valor=data.get(campo).trim();
+        if(valor)payload.nuevo_deportista[nombre]=valor;
+      }
+    }
+    try{
+      w();
+      const creado=accesoCreado||await api('/usuarios/','POST',payload);
+      accesoCreado=creado;
+      rol.disabled=true;
+      if(rol.value==='entrenador'){
+        const documentos=new FormData();
+        for(const tipo of ['foto','certificacion_laboral','tarjeta_entrenador','documento_identidad']){
+          const archivo=form.elements[tipo].files[0];
+          if(!archivo)throw new Error('Falta cargar el documento obligatorio «'+tipo.replaceAll('_',' ')+'».');
+          if(archivo.size>5*1024*1024)throw new Error('El archivo «'+archivo.name+'» supera 5 MB.');
+          documentos.append(tipo,archivo);
+        }
+        const respuesta=await fetch(`/usuarios/${creado.id}/documentos-entrenador`,{
+          method:'POST',
+          headers:tok()?{Authorization:'Bearer '+tok()}:{},
+          body:documentos,
+        });
+        const body=await respuesta.json().catch(()=>({}));
+        if(!respuesta.ok)throw new Error(body.detail||'No se pudieron guardar los documentos.');
+      }
+      await load();
+      d.close();
+      render();
+    }catch(error){
+      d.querySelector('#acceso-error').textContent=accesoCreado
+        ?'La cuenta fue creada, pero faltó completar los documentos: '+error.message
+        :'No se pudo crear el acceso: '+error.message;
+    }
+  };
+}
+async function gestionarDocumentosAlumno(alumnoId){
+  const alumno=S.al.find(item=>item.id===alumnoId);
+  if(!alumno)return;
+  const d=$('#d');
+  d.innerHTML=`<form id="form-documento-alumno" enctype="multipart/form-data">
+    <h3>Documentación · ${esc(nom(alumno))}</h3>
+    <label>Tipo de documento<select name="tipo" required><option value="">Selecciona el documento</option>${TIPOS_DOCUMENTO_DEPORTISTA.map(tipo=>`<option value="${esc(tipo)}">${esc(tipo)}</option>`).join('')}</select></label>
+    <label>Archivo<input name="archivo" type="file" accept="application/pdf,image/jpeg,image/png" required></label>
+    <p class="sub">Cada tipo se carga por separado. PDF, JPG o PNG de máximo 5 MB. Si ya existe el tipo, se reemplazará el archivo anterior.</p>
+    <p id="documentos-alumno-error" class="empty" role="alert"></p>
+    <button class="btn" type="submit">Subir documento</button>
+    <div id="documentos-alumno-lista"></div>
+    <div class="f"><button class="btn sec" type="button" id="cerrar-documentos-alumno">Cerrar</button></div>
+  </form>`;
+  d.showModal();
+  const form=d.querySelector('#form-documento-alumno');
+  const error=d.querySelector('#documentos-alumno-error');
+  const lista=d.querySelector('#documentos-alumno-lista');
+  d.querySelector('#cerrar-documentos-alumno').onclick=()=>d.close();
+
+  const actualizarLista=async()=>{
+    try{
+      const documentos=await api(`/alumnos/${alumnoId}/documentos`);
+      lista.innerHTML=documentos.length
+        ?`<h4>Documentos cargados (${documentos.length})</h4>${documentos.map(documento=>`<div class="r"><div><b>${g(documento,'tipo')}</b><small>${g(documento,'nombre_archivo')} · ${g(documento,'creado_en')}</small></div><div><button class="btn sec" type="button" onclick="abrirArchivoProtegido('/alumnos/${alumnoId}/documentos/${documento.id}')">Ver</button> <button class="btn sec" type="button" onclick="eliminarDocumentoAlumno(${alumnoId},${documento.id})">Eliminar</button></div></div>`).join('')}`
+        :'<p class="empty">Todavía no hay documentos cargados.</p>';
+    }catch(cargaError){
+      error.textContent='No se pudieron consultar los documentos: '+cargaError.message;
+    }
+  };
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const archivo=form.elements.archivo.files[0];
+    if(!archivo)return;
+    if(archivo.size>5*1024*1024){
+      error.textContent='El documento supera el límite de 5 MB.';
+      return;
+    }
+    error.textContent='';
+    const datos=new FormData(form);
+    try{
+      w();
+      const response=await fetch(`/alumnos/${alumnoId}/documentos`,{
+        method:'POST',
+        headers:tok()?{Authorization:'Bearer '+tok()}:{},
+        body:datos,
+      });
+      const body=await response.json().catch(()=>({}));
+      if(response.status===401){location='/login';return;}
+      if(!response.ok)throw new Error(body.detail||'Error '+response.status);
+      form.reset();
+      await actualizarLista();
+    }catch(errorCarga){
+      error.textContent='No se pudo subir el documento: '+errorCarga.message;
+    }
+  };
+  await actualizarLista();
+}
+async function eliminarDocumentoAlumno(alumnoId,documentoId){
+  if(!confirm('¿Eliminar este documento?'))return;
+  try{
+    await api(`/alumnos/${alumnoId}/documentos/${documentoId}`,'DELETE');
+    $('#d').close();
+    await gestionarDocumentosAlumno(alumnoId);
+  }catch(error){
+    alert('No se pudo eliminar el documento: '+error.message);
+  }
+}
+async function eliminarAcceso(id){
+  if(!confirm('¿Eliminar este acceso? La ficha del deportista y sus registros no se eliminarán.'))return;
+  try{
+    await api('/usuarios/'+id,'DELETE');
+    await load();
+    render();
+  }catch(error){
+    alert('No se pudo eliminar el acceso: '+error.message);
+  }
+}
+function gestionarDocumentosCoach(usuarioId){
+  const usuario=S.usuarios.find(item=>item.id===usuarioId);
+  if(!usuario||usuario.rol!=='entrenador')return;
+  const etiquetas=[
+    ['foto','Foto del coach','image/jpeg,image/png'],
+    ['certificacion_laboral','Certificación laboral','application/pdf,image/jpeg,image/png'],
+    ['tarjeta_entrenador','Tarjeta de entrenador','application/pdf,image/jpeg,image/png'],
+    ['documento_identidad','Copia del documento','application/pdf,image/jpeg,image/png'],
+  ];
+  const d=$('#d');
+  d.innerHTML=`<form id="form-documentos-coach"><h3>Documentos · ${g(usuario,'username')}</h3>
+    ${etiquetas.map(([tipo,nombre,accept])=>`<label>${nombre}${(usuario.documentos_entrenador||[]).includes(tipo)?' · Cargado':''}<input name="${tipo}" type="file" accept="${accept}"></label>${(usuario.documentos_entrenador||[]).includes(tipo)?`<button class="btn sec" type="button" onclick="abrirArchivoProtegido('/usuarios/${usuarioId}/documentos-entrenador/${tipo}')">Ver ${nombre.toLowerCase()}</button>`:''}`).join('')}
+    <p class="sub">Selecciona solo los documentos que quieras agregar o reemplazar. Máximo 5 MB por archivo.</p>
+    <p id="documentos-coach-error" class="empty" role="alert"></p>
+    <div class="f"><button class="btn sec" type="button" id="cancelar-documentos-coach">Cancelar</button><button class="btn" type="submit">Guardar documentos</button></div>
+  </form>`;
+  d.showModal();
+  const form=d.querySelector('#form-documentos-coach');
+  d.querySelector('#cancelar-documentos-coach').onclick=()=>d.close();
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const archivos=etiquetas.map(([tipo])=>[tipo,form.elements[tipo].files[0]]).filter(([,archivo])=>archivo);
+    if(!archivos.length){
+      d.querySelector('#documentos-coach-error').textContent='Selecciona al menos un documento.';
+      return;
+    }
+    if(archivos.some(([,archivo])=>archivo.size>5*1024*1024)){
+      d.querySelector('#documentos-coach-error').textContent='Cada documento debe pesar máximo 5 MB.';
+      return;
+    }
+    try{
+      const datos=new FormData();
+      archivos.forEach(([tipo,archivo])=>datos.append(tipo,archivo));
+      const response=await fetch(`/usuarios/${usuarioId}/documentos-entrenador`,{
+        method:'POST',
+        headers:tok()?{Authorization:'Bearer '+tok()}:{},
+        body:datos,
+      });
+      const body=await response.json().catch(()=>({}));
+      if(!response.ok)throw new Error(body.detail||'Error '+response.status);
+      await load();
+      d.close();
+      render();
+    }catch(error){
+      d.querySelector('#documentos-coach-error').textContent='No se pudieron guardar: '+error.message;
+    }
+  };
+}
+function editarAcceso(usuarioId){
+  const usuario=S.usuarios.find(item=>item.id===usuarioId);
+  if(!usuario)return;
+  const d=$('#d');
+  const roles=[
+    ['administrador','Administrador'],
+    ['entrenador','Coach'],
+    ['colaborador','Colaborador'],
+    ['alumno','Deportista'],
+    ['acudiente','Acudiente'],
+  ];
+  const alumnos=S.al;
+  const vinculados=new Set(usuario.alumno_ids||[]);
+  d.innerHTML=`<form id="form-editar-acceso"><h3>Editar acceso</h3>
+    <label>Tipo de cuenta<select name="rol">${roles.map(([id,nombre])=>`<option value="${id}" ${usuario.rol===id?'selected':''}>${nombre}</option>`).join('')}</select></label>
+    <label>Nombre de usuario<input name="username" required maxlength="50" value="${g(usuario,'username')}"></label>
+    <label>Correo electrónico<input name="email" type="email" required maxlength="100" value="${g(usuario,'email')}"></label>
+    <label>Estado<select name="activo"><option value="true" ${usuario.activo?'selected':''}>Activo</option><option value="false" ${!usuario.activo?'selected':''}>Inactivo</option></select></label>
+    <label id="editar-campo-valor-hora" ${usuario.rol==='entrenador'?'':'hidden'}>Valor hora del coach COP<input name="valor_hora" type="number" min="0" step="100" value="${Number(usuario.valor_hora||0)}"></label>
+    <fieldset id="editar-alumnos-vinculados" class="link-fieldset" hidden><legend>Deportistas vinculados</legend>
+      <div class="check-list">${alumnos.map(a=>`<label class="check-option"><input type="checkbox" name="alumno_ids" value="${a.id}" ${vinculados.has(a.id)?'checked':''} ${!act(a)&&!vinculados.has(a.id)?'disabled':''}><span><b>${nom(a)}</b><small>${g(a,'categoria')}${act(a)?'':' · Inactivo'}</small></span></label>`).join('')}</div>
+      <small>Un deportista puede tener una cuenta propia; el acudiente puede vincular varios.</small>
+    </fieldset>
+    <p id="editar-acceso-error" class="empty" role="alert"></p>
+    <div class="f"><button class="btn sec" value="x" formnovalidate>Cancelar</button><button class="btn" value="ok">Guardar cambios</button></div>
+  </form>`;
+  d.showModal();
+  const form=d.querySelector('#form-editar-acceso');
+  const selectorRol=form.elements.rol;
+  const selectorAlumnos=[...form.querySelectorAll('input[name="alumno_ids"]')];
+  const campoAlumnos=d.querySelector('#editar-alumnos-vinculados');
+  const campoValorHora=d.querySelector('#editar-campo-valor-hora');
+  const actualizarVinculos=()=>{
+    const necesitaVinculo=['alumno','acudiente'].includes(selectorRol.value);
+    campoAlumnos.hidden=!necesitaVinculo;
+    campoValorHora.hidden=selectorRol.value!=='entrenador';
+    form.elements.valor_hora.required=selectorRol.value==='entrenador';
+    if(selectorRol.value==='alumno'){
+      const marcados=selectorAlumnos.filter(input=>input.checked);
+      marcados.slice(1).forEach(input=>input.checked=false);
+    }
+  };
+  selectorRol.addEventListener('change',actualizarVinculos);
+  selectorAlumnos.forEach(input=>input.addEventListener('change',()=>{
+    if(selectorRol.value==='alumno'&&input.checked){
+      selectorAlumnos.filter(otro=>otro!==input).forEach(otro=>otro.checked=false);
+    }
+  }));
+  actualizarVinculos();
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(event.submitter.value!=='ok')return d.close();
+    const alumno_ids=['alumno','acudiente'].includes(selectorRol.value)
+      ? selectorAlumnos.filter(input=>input.checked).map(input=>Number(input.value))
+      : [];
+    if(selectorRol.value==='alumno'&&alumno_ids.length!==1){
+      d.querySelector('#editar-acceso-error').textContent='Selecciona un deportista para vincular a esta cuenta.';
+      return;
+    }
+    if(selectorRol.value==='acudiente'&&!alumno_ids.length){
+      d.querySelector('#editar-acceso-error').textContent='Vincula al menos un deportista a esta cuenta.';
+      return;
+    }
+    try{
+      await api('/usuarios/'+usuario.id,'PUT',{
+        username:form.elements.username.value.trim(),
+        email:form.elements.email.value.trim(),
+        rol:selectorRol.value,
+        activo:form.elements.activo.value==='true',
+        alumno_ids,
+        valor_hora:selectorRol.value==='entrenador'?Number(form.elements.valor_hora.value||0):0,
+      });
+      await load();
+      d.close();
+      render();
+    }catch(error){
+      d.querySelector('#editar-acceso-error').textContent='No se pudieron guardar los cambios: '+error.message;
+    }
+  };
+}
+function editarContrasena(usuarioId){
+  const usuario=S.usuarios.find(item=>item.id===usuarioId);
+  if(!usuario)return;
+  const d=$('#d');
+  d.innerHTML=`<form id="form-contrasena"><h3>Cambiar contraseña</h3>
+    <p class="sub">Cuenta: <b>${g(usuario,'username')}</b></p>
+    <label>Nueva contraseña<input name="password" type="password" required minlength="8" maxlength="1024" autocomplete="new-password"></label>
+    <label>Confirmar nueva contraseña<input name="confirmacion" type="password" required minlength="8" maxlength="1024" autocomplete="new-password"></label>
+    <p id="contrasena-error" class="empty" role="alert"></p>
+    <div class="f"><button class="btn sec" value="x" formnovalidate>Cancelar</button><button class="btn" value="ok">Guardar contraseña</button></div>
+  </form>`;
+  d.showModal();
+  const form=d.querySelector('#form-contrasena');
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(event.submitter.value!=='ok')return d.close();
+    const data=new FormData(form);
+    const password=data.get('password');
+    if(password!==data.get('confirmacion')){
+      d.querySelector('#contrasena-error').textContent='Las contraseñas no coinciden.';
+      return;
+    }
+    if(new TextEncoder().encode(password).length>1024){
+      d.querySelector('#contrasena-error').textContent='La contraseña no puede superar 1024 bytes.';
+      return;
+    }
+    try{
+      await api('/usuarios/'+usuario.id,'PUT',{
+        username:usuario.username,
+        email:usuario.email,
+        rol:usuario.rol,
+        activo:usuario.activo,
+        password,
+        alumno_ids:usuario.alumno_ids||[],
+      });
+      d.close();
+      alert('Contraseña actualizada para '+usuario.username+'.');
+    }catch(error){
+      d.querySelector('#contrasena-error').textContent='No se pudo actualizar: '+error.message;
+    }
+  };
+}
+function cambiarMiContrasena(){
+  const d=$('#d');
+  d.innerHTML=`<form id="form-mi-contrasena"><h3>Cambiar mi contraseña</h3>
+    <label>Nueva contraseña<input name="new_password" type="password" required minlength="8" maxlength="1024" autocomplete="new-password"></label>
+    <label>Confirmar nueva contraseña<input name="confirmacion" type="password" required minlength="8" maxlength="1024" autocomplete="new-password"></label>
+    <p id="mi-contrasena-error" class="empty" role="alert"></p>
+    <div class="f"><button id="cancelar-mi-contrasena" class="btn sec" type="button">Cancelar</button><button class="btn" type="submit">Guardar contraseña</button></div>
+  </form>`;
+  d.showModal();
+  const form=d.querySelector('#form-mi-contrasena');
+  d.querySelector('#cancelar-mi-contrasena').onclick=()=>d.close();
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const data=new FormData(form);
+    const newPassword=data.get('new_password');
+    if(newPassword!==data.get('confirmacion')){
+      d.querySelector('#mi-contrasena-error').textContent='Las contraseñas nuevas no coinciden.';
+      return;
+    }
+    if(new TextEncoder().encode(newPassword).length>1024){
+      d.querySelector('#mi-contrasena-error').textContent='La contraseña no puede superar 1024 bytes.';
+      return;
+    }
+    try{
+      const resultado=await api('/auth/me/password','POST',{
+        new_password:newPassword,
+      });
+      actualizarToken(resultado.access_token);
+      d.close();
+      alert(resultado.mensaje);
+    }catch(error){
+      d.querySelector('#mi-contrasena-error').textContent='No se pudo actualizar: '+error.message;
+    }
+  };
+}
+async function guardarMiCuenta(event){
+  event.preventDefault();
+  const form=event.currentTarget;
+  const error=form.querySelector('[data-error]');
+  const boton=form.querySelector('[type="submit"]');
+  const datos=Object.fromEntries(new FormData(form));
+  datos.username=datos.username.trim();
+  datos.email=datos.email.trim();
+  boton.disabled=true;
+  error.textContent='';
+  try{
+    w();
+    const respuesta=await api('/auth/me','PUT',datos);
+    actualizarToken(respuesta.access_token);
+    await load();
+    render();
+    alert('Los datos de tu cuenta se actualizaron.');
+  }catch(errorActualizacion){
+    if(errorActualizacion!==0)error.textContent='No se pudieron guardar los cambios: '+errorActualizacion.message;
+  }finally{
+    boton.disabled=false;
+  }
+}
+const plan=id=>S.pl.find(x=>x.id==id),precio=p=>+g(p,'precio')||0,planTxt=p=>g(p,'nombre')+' · '+$$(precio(p));
+const metodo=()=>[{n:'metodo_pago',l:'Método de pago',o:METODOS.map(m=>[m,m])},{n:'referencia',l:'Referencia (opcional)',r:0},{n:'fecha_pago',l:'Fecha del pago',t:'date',v:hoy()}];
+const pagar=(sid,v)=>post('pa',{suscripcion_id:sid,monto:+v.monto,fecha_pago:v.fecha_pago,metodo_pago:v.metodo_pago,referencia:v.referencia});
+function elegirAlumno(){
+  const l=S.al.filter(act);if(!l.length)return alert('Primero registra un deportista.');
+  F('¿A quién le cobras?',[{n:'alumno',l:'Deportista',o:opts(l,nom)}],async v=>{setTimeout(()=>cobrar(+v.alumno),80)});
+}
+function cobrar(id){
+  const a=S.al.find(x=>x.id==id),s=ultSu(id);if(!a)return;
+  if(!s){
+    if(!S.pl.length)return alert('Primero crea un plan en la página Planes.');
+    const d=F('Nueva membresía · '+nom(a),[{n:'plan',l:'Plan',o:opts(S.pl,planTxt)},{n:'monto',l:'Monto cobrado',t:'number'},...metodo(),{n:'desde',l:'Membresía desde',t:'date',v:hoy()},{n:'corte_dia',l:'Fecha de corte mensual',o:[['1','Día 1 de cada mes'],['15','Día 15 de cada mes']]}],async v=>{
+      const n=await post('su',{alumno_id:id,plan_id:+v.plan,fecha_inicio:v.desde,fecha_fin:fechaFinConCorte(v.desde,g(plan(v.plan),'duracion_dias')||30,+v.corte_dia),corte_dia:+v.corte_dia});
+      await pagar(n.id,v);
+    });
+    const pl=d.querySelector('[name=plan]'),upd=()=>d.querySelector('[name=monto]').value=precio(plan(pl.value));
+    pl.onchange=upd;upd();return;
+  }
+  const venc=s.estado=='Vencida',sp=+s.saldo_pendiente||0,p=plan(s.plan_id);
+  if(s.estado_pago=='Cortesía')return alert('Es una membresía de cortesía: no requiere pago.');
+  if(!venc&&sp<=0)return alert('La membresía de '+nom(a)+' ya está pagada hasta el '+s.fecha_fin+'. Podrás cobrar cuando venza.');
+  const recargo=Number(s.recargo_extemporaneo)||0;
+  F((venc?'Renovar y cobrar · ':'Cobrar saldo · ')+nom(a),[{n:'monto',l:venc?'Monto (incluye recargo si está vencido)':'Monto (saldo pendiente)',t:'number',v:venc?precio(p)+recargo:sp},...metodo()],async v=>{
+    let sid=s.id;
+    if(venc){
+      w();
+      const renovada=await api(RUTAS.su+s.id+'/renovar','POST');
+      sid=renovada.id;
+      if(Number(v.monto)!==Number(renovada.saldo_pendiente)){
+        throw new Error('El valor actualizado es '+$$(renovada.saldo_pendiente)+' e incluye el recargo por pago extemporáneo.');
+      }
+    }
+    await pagar(sid,v);
+  });
+}
+async function recibo(id){
+  if(S.demo)return alert('Modo demostración: no hay recibos.');
+  const v=window.open('','_blank');
+  try{const r=await fetch('/pagos/'+id+'/recibo',{headers:{Authorization:'Bearer '+tok()}});if(!r.ok)throw 0;const t=await r.text();v.document.open();v.document.write(t);v.document.close()}
+  catch(e){v&&v.close();alert('No se pudo abrir el recibo.')}
+}
+let asF=hoy(),asCs=[],asSesiones={};
+const inicioSemanaHoras=add(hoy(),-((new Date(`${hoy()}T12:00:00`).getDay()+6)%7));
+let desdeHorasCoach=inicioSemanaHoras,hastaHorasCoach=add(inicioSemanaHoras,6);
+let mesPortal=new Date();
+function asistenciaDeSesion(alumnoId,sesion){
+  const directa=S.as.find(item=>item.alumno_id==alumnoId&&String(item.sesion_id||'')===String(sesion.id));
+  if(directa)return directa;
+  const fecha=String(sesion.fecha_hora).slice(0,10);
+  const mismaCategoriaMismoDia=S.sesiones.filter(item=>
+    item.categoria===sesion.categoria&&String(item.fecha_hora).slice(0,10)===fecha,
+  );
+  return mismaCategoriaMismoDia.length===1
+    ?S.as.find(item=>item.alumno_id==alumnoId&&!item.sesion_id&&String(item.fecha).slice(0,10)===fecha)
+    :undefined;
+}
+const chk=id=>{
+  const alumno=S.al.find(item=>item.id==id);
+  const sesionId=asSesiones[g(alumno,'categoria')];
+  const sesion=S.sesiones.find(item=>String(item.id)===String(sesionId));
+  const registro=sesion
+    ?asistenciaDeSesion(id,sesion)
+    :S.as.find(item=>item.alumno_id==id&&!item.sesion_id&&String(item.fecha).slice(0,10)===asF);
+  return!registro||registro.presente!==false?'checked':'';
+};
+function seleccionarCategoriaAsistencia(categoria,seleccionada){
+  if(seleccionada&&!asCs.includes(categoria))asCs.push(categoria);
+  if(!seleccionada)asCs=asCs.filter(item=>item!==categoria);
+  render();
+}
+function seleccionarTodasCategoriasAsistencia(seleccionada){
+  if(seleccionada)asCs=[];
+  render();
+}
+function cambiarFechaAsistencia(fecha){
+  asF=fecha;
+  asSesiones={};
+  render();
+}
+function seleccionarSesionAsistencia(indiceCategoria,sesionId){
+  const categoria=cats()[indiceCategoria];
+  if(!categoria)return;
+  asSesiones[categoria]=sesionId;
+  render();
+}
+async function guardarAsistencia(){
+  const marcas=[...document.querySelectorAll('[data-al]')].map(c=>{
+    const alumno=S.al.find(item=>item.id===Number(c.dataset.al));
+    const sesionId=asSesiones[g(alumno,'categoria')];
+    const sesion=S.sesiones.find(item=>String(item.id)===String(sesionId));
+    return{alumno_id:Number(c.dataset.al),sesion_id:sesionId?Number(sesionId):null,fecha:asF,presente:c.checked,coach_id:sesion?.coach_id||null};
+  });
+  try{for(const m of marcas)await post('as',m,1);await load();alert('Asistencia guardada: '+marcas.length+' deportistas');render()}catch(x){alert('No se pudo guardar: '+x.message)}
+}
+async function consultarHorasCoach(){
+  if(!desdeHorasCoach||!hastaHorasCoach)return;
+  const query=`?desde=${encodeURIComponent(desdeHorasCoach)}&hasta=${encodeURIComponent(hastaHorasCoach)}`;
+  try{
+    const [resumen,registros]=await Promise.all([
+      api('/horas-coach/resumen'+query),
+      api('/horas-coach/trabajos'+query),
+    ]);
+    S.resumen_horas=resumen;
+    S.horas_trabajadas=registros;
+    render();
+  }catch(error){
+    alert('No se pudo consultar el control de horas: '+error.message);
+  }
+}
+function editarValorHoraCoach(coachId){
+  if(S.me.rol!=='administrador')return;
+  const coach=S.usuarios.find(usuario=>usuario.id===coachId&&usuario.rol==='entrenador');
+  if(!coach)return;
+  const d=$('#d');
+  d.innerHTML=`<form id="form-valor-hora-coach"><h3>Valor hora · ${esc(coach.username)}</h3>
+    <label>Valor por hora (COP)<input name="valor_hora" type="number" min="0" max="100000000" step="100" value="${Number(coach.valor_hora||0)}" required></label>
+    <p class="sub">El reporte multiplica este valor por las horas trabajadas registradas.</p>
+    <p id="valor-hora-coach-error" class="empty" role="alert"></p>
+    <div class="f"><button class="btn sec" type="button" id="cancelar-valor-hora">Cancelar</button><button class="btn" type="submit">Guardar valor hora</button></div></form>`;
+  d.showModal();
+  const form=d.querySelector('#form-valor-hora-coach');
+  d.querySelector('#cancelar-valor-hora').onclick=()=>d.close();
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    try{
+      await api('/usuarios/'+coach.id,'PUT',{
+        username:coach.username,
+        email:coach.email,
+        rol:'entrenador',
+        activo:coach.activo,
+        alumno_ids:[],
+        valor_hora:Number(form.elements.valor_hora.value),
+      });
+      await load();
+      d.close();
+      render();
+    }catch(error){
+      d.querySelector('#valor-hora-coach-error').textContent='No se pudo guardar el valor hora: '+error.message;
+    }
+  };
+}
+function cambiarRangoHorasCoach(campo,valor){
+  if(campo==='desde')desdeHorasCoach=valor;
+  if(campo==='hasta')hastaHorasCoach=valor;
+  void consultarHorasCoach();
+}
+function formularioHorarioCoach(horario=null){
+  if(S.me.rol!=='administrador')return;
+  const coaches=S.usuarios.filter(usuario=>usuario.rol==='entrenador'&&usuario.activo);
+  if(!coaches.length)return alert('Primero crea o activa una cuenta con rol Coach.');
+  const dias=['Lunes','Martes','Miércoles','Jueves','Viernes','Sábado','Domingo'];
+  const categorias=cats();
+  const d=$('#d');
+  d.innerHTML=`<form id="form-horario-coach"><h3>${horario?'Editar':'Asignar'} horario semanal</h3>
+    <label>Coach<select name="coach_id" required>${coaches.map(coach=>`<option value="${coach.id}" ${Number(horario?.coach_id)===coach.id?'selected':''}>${g(coach,'username')}</option>`).join('')}</select></label>
+    ${horario
+      ?`<label>Día<select name="dia_semana" required>${dias.map((dia,index)=>`<option value="${index}" ${Number(horario.dia_semana)===index?'selected':''}>${dia}</option>`).join('')}</select></label>
+        <label>Categoría<select name="categoria" required>${categorias.map(categoria=>`<option value="${esc(categoria)}" ${categoria===horario.categoria?'selected':''}>${esc(categoria)}</option>`).join('')}</select></label>`
+      :`<fieldset class="link-fieldset"><legend>Días de trabajo</legend><div class="check-list">${dias.map((dia,index)=>`<label class="check-option"><input type="checkbox" name="dias_semana" value="${index}"><span>${dia}</span></label>`).join('')}</div></fieldset>
+        <fieldset class="link-fieldset"><legend>Categorías</legend><div class="check-list">${categorias.map(categoria=>`<label class="check-option"><input type="checkbox" name="categorias" value="${esc(categoria)}"><span>${esc(categoria)}</span></label>`).join('')}</div></fieldset>
+        <p class="sub">Se asignará cada categoría seleccionada en todos los días marcados.</p>`}
+    <label>Hora de inicio<input name="hora_inicio" type="time" value="${esc(horario?.hora_inicio?.slice(0,5)||'')}" required></label>
+    <label>Hora de fin<input name="hora_fin" type="time" value="${esc(horario?.hora_fin?.slice(0,5)||'')}" required></label>
+    <p id="horario-coach-error" class="empty" role="alert"></p>
+    <div class="f"><button class="btn sec" type="button" id="cancelar-horario-coach">Cancelar</button><button class="btn" type="submit">Guardar horario</button></div></form>`;
+  d.showModal();
+  const form=d.querySelector('#form-horario-coach');
+  d.querySelector('#cancelar-horario-coach').onclick=()=>d.close();
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const valores=Object.fromEntries(new FormData(form));
+    valores.coach_id=Number(valores.coach_id);
+    let diasSeleccionados=[];
+    let categoriasSeleccionadas=[];
+    let endpoint='/horas-coach/horarios';
+    let metodo='POST';
+    let datos=valores;
+    if(horario){
+      valores.dia_semana=Number(valores.dia_semana);
+      endpoint+=`/${horario.id}`;
+      metodo='PUT';
+    }else{
+      diasSeleccionados=[...form.querySelectorAll('[name="dias_semana"]:checked')].map(input=>Number(input.value));
+      categoriasSeleccionadas=[...form.querySelectorAll('[name="categorias"]:checked')].map(input=>input.value);
+      if(!diasSeleccionados.length||!categoriasSeleccionadas.length){
+        d.querySelector('#horario-coach-error').textContent='Selecciona al menos un día y una categoría.';
+        return;
+      }
+      endpoint+='/masivos';
+      datos={
+        coach_id:valores.coach_id,
+        dias_semana:diasSeleccionados,
+        categorias:categoriasSeleccionadas,
+        hora_inicio:valores.hora_inicio,
+        hora_fin:valores.hora_fin,
+      };
+    }
+    try{
+      const resultado=await api(endpoint,metodo,datos);
+      d.close();
+      await load();
+      render();
+      if(!horario)alert(`Se asignaron ${resultado.length} horarios (${diasSeleccionados.length} días × ${categoriasSeleccionadas.length} categorías).`);
+    }catch(error){d.querySelector('#horario-coach-error').textContent='No se pudo guardar el horario: '+error.message}
+  };
+}
+function editarHorarioCoach(id){
+  formularioHorarioCoach(S.horarios_coach.find(item=>item.id===id)||null);
+}
+async function eliminarHorarioCoach(id){
+  if(!confirm('¿Eliminar este horario semanal?'))return;
+  try{await api(`/horas-coach/horarios/${id}`,'DELETE');await load();render()}
+  catch(error){alert('No se pudo eliminar el horario: '+error.message)}
+}
+function formularioHoraTrabajada(registro=null){
+  const administrador=S.me.rol==='administrador';
+  const sesionesDisponibles=S.sesiones.filter(sesion=>
+    sesion.coach_id
+    &&(administrador||sesion.coach_id===S.me.id)
+    &&String(sesion.fecha_hora).slice(0,10)>=desdeHorasCoach
+    &&String(sesion.fecha_hora).slice(0,10)<=hastaHorasCoach,
+  );
+  const sesionActual=registro?.sesion_id
+    ?S.sesiones.find(sesion=>sesion.id===registro.sesion_id)
+    :null;
+  if(sesionActual&&!sesionesDisponibles.some(sesion=>sesion.id===sesionActual.id)){
+    sesionesDisponibles.push(sesionActual);
+  }
+  const legacy=Boolean(registro&&!registro.sesion_id);
+  if(!registro&&!sesionesDisponibles.length){
+    return alert('No hay sesiones con coach asignado en este rango. Programa la sesión y asígnale un coach antes de registrar las horas.');
+  }
+  const opcionesSesiones=sesionesDisponibles.map(sesion=>{
+    const fecha=String(sesion.fecha_hora).slice(0,10);
+    const hora=String(sesion.fecha_hora).slice(11,16);
+    const etiqueta=`${fecha} · ${hora} · ${sesion.categoria} · ${sesion.coach||'Coach'} · ${sesion.duracion_minutos||60} min`;
+    return`<option value="${sesion.id}" data-fecha="${fecha}" data-categoria="${esc(sesion.categoria)}" data-coach="${sesion.coach_id}" data-hora="${hora}" data-duracion="${sesion.duracion_minutos||60}" ${sesion.id===registro?.sesion_id?'selected':''}>${esc(etiqueta)}</option>`;
+  }).join('');
+  const d=$('#d');
+  d.innerHTML=`<form id="form-horas-trabajadas"><h3>${registro?'Editar':'Registrar'} horas trabajadas</h3>
+    ${legacy?`${administrador?`<label>Coach<select name="coach_id" required>${(S.usuarios||[]).filter(usuario=>usuario.rol==='entrenador'&&usuario.activo).map(coach=>`<option value="${coach.id}" ${Number(registro.coach_id)===coach.id?'selected':''}>${g(coach,'username')}</option>`).join('')}</select></label>`:''}<label>Fecha<input name="fecha" type="date" value="${esc(registro.fecha)}" required></label><label>Categoría<input name="categoria" value="${esc(registro.categoria)}" required></label>`:`<label>Sesión programada<select name="sesion_id" required>${opcionesSesiones}</select></label><p class="sub">Las horas programadas, la categoría y el coach se toman de la sesión seleccionada.</p>`}
+    <label>Hora de inicio<input name="hora_inicio" type="time" value="${esc(registro?.hora_inicio?.slice(0,5)||'')}" required></label>
+    <label>Hora de fin<input name="hora_fin" type="time" value="${esc(registro?.hora_fin?.slice(0,5)||'')}" required></label>
+    <label>Observaciones (opcional)<input name="observacion" maxlength="255" value="${esc(registro?.observacion||'')}"></label>
+    <p id="registro-horas-error" class="empty" role="alert"></p>
+    <div class="f"><button class="btn sec" type="button" id="cancelar-registro-horas">Cancelar</button><button class="btn" type="submit">${registro?'Guardar cambios':'Registrar horas'}</button></div></form>`;
+  d.showModal();
+  const form=d.querySelector('#form-horas-trabajadas');
+  d.querySelector('#cancelar-registro-horas').onclick=()=>d.close();
+  const selectorSesion=form.elements.sesion_id;
+  const actualizarHorasProgramadas=()=>{
+    const opcion=selectorSesion?.selectedOptions[0];
+    if(!opcion||!opcion.value)return;
+    const [hora,minuto]=opcion.dataset.hora.split(':').map(Number);
+    const duracion=Number(opcion.dataset.duracion);
+    const fin=(hora*60+minuto+duracion)%1440;
+    if(!registro){
+      form.elements.hora_inicio.value=opcion.dataset.hora;
+      form.elements.hora_fin.value=`${String(Math.floor(fin/60)).padStart(2,'0')}:${String(fin%60).padStart(2,'0')}`;
+    }
+  };
+  selectorSesion?.addEventListener('change',actualizarHorasProgramadas);
+  if(!registro)actualizarHorasProgramadas();
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const valores=Object.fromEntries(new FormData(form));
+    if(legacy){
+      if(administrador)valores.coach_id=Number(valores.coach_id);
+    }else{
+      const sesion=selectorSesion.selectedOptions[0];
+      valores.sesion_id=Number(sesion.value);
+      valores.coach_id=Number(sesion.dataset.coach);
+      valores.fecha=sesion.dataset.fecha;
+      valores.categoria=sesion.dataset.categoria;
+    }
+    try{
+      await api(registro?`/horas-coach/trabajos/${registro.id}`:'/horas-coach/trabajos',registro?'PUT':'POST',valores);
+      d.close();
+      await load();
+      render();
+    }catch(error){d.querySelector('#registro-horas-error').textContent='No se pudo guardar el registro: '+error.message}
+  };
+}
+function editarHorasTrabajadas(id){
+  formularioHoraTrabajada(S.horas_trabajadas.find(item=>item.id===id)||null);
+}
+
+async function eliminarPlan(id){
+  if(!confirm('¿Eliminar este plan? Solo se puede si ninguna membresía lo usa.'))return;
+  try{w();await api(RUTAS.pl+id,'DELETE');await load();render()}catch(x){alert('No se pudo eliminar: '+x.message)}
+}
+
+const limpia=b=>Object.fromEntries(Object.entries(b).filter(([,x])=>x!==''&&x!==undefined));
+const puedeEditar=()=>EDITORES.includes(g(S.me,'rol'));
+const evs=id=>(S.ev||[]).filter(e=>e.alumno_id==id).sort((a,b)=>String(a.fecha).localeCompare(String(b.fecha))||a.id-b.id);
+const medidasPorAlumno=id=>(S.medidas||[]).filter(m=>m.alumno_id==id).sort((a,b)=>String(a.fecha).localeCompare(String(b.fecha))||a.id-b.id);
+const prom=e=>SK.reduce((t,[k])=>t+(+e[k]||0),0)/SK.length;
+const dl=d=>d>0?' ▲ +'+d:d<0?' ▼ '+d:'';
+function rend(id){
+  if(S.ev===null)return'<p class="empty">El módulo de evaluaciones aún no está activo en el servidor.</p>';
+  const l=evs(id);if(!l.length)return'<p class="empty">Aún no hay evaluaciones. Registra la primera con “Nueva evaluación”.</p>';
+  const u=l[l.length-1],a=l[l.length-2],promedio=prom(u),nivel=nivelRendimiento(promedio),W=300,H=70,pts=l.map(prom),xy=pts.map((v,i)=>[pts.length>1?i*W/(pts.length-1):W/2,H-v/100*H]);
+  return`<p class="sub" style="margin-bottom:0">Última evaluación el ${g(u,'fecha')} · promedio ${promedio.toFixed(1)}/100${a?dl(+(promedio-prom(a)).toFixed(1)):''}</p>
+  <p><span class="p ${nivel.clase}">${nivel.nombre}</span></p>
+  <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:90px;overflow:visible;margin:10px 0"><polyline fill="none" stroke="var(--b)" stroke-width="3" points="${xy.map(p=>p.join(',')).join(' ')}"/>${xy.map(p=>`<circle cx="${p[0]}" cy="${p[1]}" r="4" fill="var(--y)"/>`).join('')}</svg>
+  ${SK.map(([k,t])=>bar(t,u[k],u[k]+'/100'+(a?dl(u[k]-a[k]):''))).join('')}
+  ${u.observaciones?`<p class="sub" style="margin-top:12px">${g(u,'observaciones')}</p>`:''}`;
+}
+const NIVELES_RENDIMIENTO=[
+  {nombre:'Inicial',rango:'9–39',limite:40,clase:'e'},
+  {nombre:'Básico',rango:'40–59',limite:60,clase:'w'},
+  {nombre:'Intermedio',rango:'60–79',limite:80,clase:'w'},
+  {nombre:'Avanzado',rango:'80–89',limite:90,clase:'ok'},
+  {nombre:'Excelente',rango:'90–100',limite:Infinity,clase:'ok'},
+];
+function nivelRendimiento(promedio){
+  return NIVELES_RENDIMIENTO.find(nivel=>promedio<nivel.limite)||NIVELES_RENDIMIENTO.at(-1);
+}
+function graficoHexagonal(evaluacion){
+  const W=480,H=360,cx=240,cy=180,radio=104,radioEtiquetas=146;
+  const habilidades=SK.map(([clave,nombre],indice)=>{
+    const angulo=(-90+indice*60)*Math.PI/180;
+    const valor=Math.min(100,Math.max(0,Number(evaluacion[clave])||0));
+    const punto=(distancia)=>({
+      x:cx+Math.cos(angulo)*distancia,
+      y:cy+Math.sin(angulo)*distancia,
+    });
+    const etiqueta=punto(radioEtiquetas);
+    return{
+      nombre,
+      valor,
+      x:cx+Math.cos(angulo)*radio*valor/100,
+      y:cy+Math.sin(angulo)*radio*valor/100,
+      eje:punto(radio),
+      etiqueta,
+      ancla:Math.cos(angulo)>.15?'start':Math.cos(angulo)<-.15?'end':'middle',
+    };
+  });
+  const poligono=nivel=>habilidades.map((_,indice)=>{
+    const angulo=(-90+indice*60)*Math.PI/180;
+    return`${cx+Math.cos(angulo)*radio*nivel/100},${cy+Math.sin(angulo)*radio*nivel/100}`;
+  }).join(' ');
+  const valores=habilidades.map(habilidad=>`${habilidad.nombre}: ${habilidad.valor.toFixed(1)} de 100`).join(', ');
+  return`<svg class="radar-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Rendimiento por habilidad: ${valores}">
+    <title>Gráfico hexagonal del rendimiento</title>
+    ${[25,50,75,100].map(nivel=>`<polygon class="radar-grid" points="${poligono(nivel)}"/>`).join('')}
+    ${habilidades.map(habilidad=>`<line class="radar-axis" x1="${cx}" y1="${cy}" x2="${habilidad.eje.x}" y2="${habilidad.eje.y}"/>`).join('')}
+    <polygon class="radar-area" points="${habilidades.map(habilidad=>`${habilidad.x},${habilidad.y}`).join(' ')}"/>
+    ${habilidades.map(habilidad=>`<circle class="radar-point" cx="${habilidad.x}" cy="${habilidad.y}" r="4"><title>${habilidad.nombre}: ${habilidad.valor.toFixed(1)}/100</title></circle>`).join('')}
+    ${habilidades.map(habilidad=>`<text class="radar-label" x="${habilidad.etiqueta.x}" y="${habilidad.etiqueta.y}" text-anchor="${habilidad.ancla}" dominant-baseline="middle">${habilidad.nombre}</text>`).join('')}
+  </svg>`;
+}
+function rendBase(){
+  const u=S.al.filter(act).map(a=>evs(a.id).pop()).filter(Boolean);if(!u.length)return'';
+  const promedios=Object.fromEntries(SK.map(([clave])=>[
+    clave,
+    u.reduce((total,evaluacion)=>total+(+evaluacion[clave]||0),0)/u.length,
+  ]));
+  return`<div class="card"><h2>Rendimiento del plantel</h2><p class="sub" style="margin-bottom:0">Promedio de la última evaluación de cada deportista</p><h3 class="radar-heading">Mapa hexagonal de habilidades</h3>${graficoHexagonal(promedios)}
+  <h2>Niveles de rendimiento</h2><div class="nivel-grid">${NIVELES_RENDIMIENTO.map(n=>`<div class="nivel-item"><span class="p ${n.clase}">${n.nombre}</span><strong>${n.rango}</strong></div>`).join('')}</div></div>`;
+}
+function panelRendimiento(asistencias,evaluaciones,alumnoId){
+  const ultima=evaluaciones.at(-1),anterior=evaluaciones.at(-2);
+  const evaluacionSeleccionada=evaluaciones.find(item=>item.id===evaluacionPorAlumno.get(alumnoId))||ultima;
+  const promedio=ultima?prom(ultima):null;
+  const nivel=promedio===null?null:nivelRendimiento(promedio);
+  const cambio=ultima&&anterior?+(prom(ultima)-prom(anterior)).toFixed(1):null;
+  const cambioTexto=cambio===null?'Sin evaluación anterior':`${cambio>0?'+':''}${cambio.toFixed(1)} puntos`;
+  const historial=evaluaciones.slice(-8);
+  const W=520,H=150,padding=18;
+  const puntos=historial.map((item,index)=>{
+    const x=historial.length===1?W/2:padding+index*(W-padding*2)/(historial.length-1);
+    return{x,y:H-padding-(prom(item)/100)*(H-padding*2),fecha:g(item,'fecha'),valor:prom(item)};
+  });
+  const polyline=puntos.map(punto=>`${punto.x},${punto.y}`).join(' ');
+  const datosSkills=evaluacionSeleccionada?SK.map(([clave,nombre])=>{
+    const valor=Math.min(100,Math.max(9,+evaluacionSeleccionada[clave]||0));
+    return`<article class="skill-card"><div><span>${nombre}</span><b>${valor.toFixed(1)}<small>/100</small></b></div><div class="skill-meter"><i style="width:${valor}%"></i></div></article>`;
+  }).join(''):'<p class="empty">Las habilidades aparecerán después de la primera evaluación.</p>';
+  const opcionesEvaluacion=[...evaluaciones].reverse().map(evaluacion=>{
+    const etiqueta=`${g(evaluacion,'fecha')} · ${prom(evaluacion).toFixed(1)}/100`;
+    return`<option value="${evaluacion.id}" ${evaluacion.id===evaluacionSeleccionada?.id?'selected':''}>${esc(etiqueta)}</option>`;
+  }).join('');
+  return`<section class="performance-board">
+    <div class="performance-stats">
+      <article class="performance-score"><span>Último promedio</span><strong>${promedio===null?'—':promedio.toFixed(1)}<small>${promedio===null?'':'/100'}</small></strong><span>${nivel?.nombre||'Pendiente de evaluación'}</span></article>
+      <button type="button" class="performance-stat attendance-trigger" onclick="toggleAsistenciaPortal(${alumnoId})" aria-expanded="${asistenciasExpandido.has(alumnoId)}" aria-controls="asistencia-detalle-${alumnoId}"><span>Asistencia · ver detalle</span><strong>${pctAs(asistencias)}%</strong><small>${asistencias.filter(item=>item.presente!==false).length} asistió · ${asistencias.filter(item=>item.presente===false).length} faltó</small></button>
+      <article class="performance-stat"><span>Evaluaciones</span><strong>${evaluaciones.length}</strong><small>Registradas</small></article>
+      <article class="performance-stat"><span>Progreso reciente</span><strong>${cambio===null?'—':`${cambio>0?'+':''}${cambio.toFixed(1)}`}</strong><small>${cambioTexto}</small></article>
+    </div>
+    <div class="performance-columns">
+      <section class="card performance-chart"><div class="section-heading"><div><p class="eyebrow">PROGRESO</p><h2>Evolución del rendimiento</h2></div></div>
+        ${historial.length?`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Evolución del promedio de las últimas evaluaciones">
+          ${[0,1,2,3].map(n=>`<line x1="${padding}" y1="${padding+n*(H-padding*2)/3}" x2="${W-padding}" y2="${padding+n*(H-padding*2)/3}" class="chart-grid"/>`).join('')}
+          <polyline fill="none" stroke="var(--b)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" points="${polyline}"/>
+          ${puntos.map(punto=>`<circle cx="${punto.x}" cy="${punto.y}" r="5" class="chart-point"><title>${punto.fecha}: ${punto.valor.toFixed(1)}/100</title></circle>`).join('')}
+        </svg><div class="chart-dates"><span>${g(historial[0],'fecha')}</span><span>${g(historial.at(-1),'fecha')}</span></div>`:'<p class="empty">El gráfico se completará después de la primera evaluación.</p>'}
+      </section>
+      <section class="card"><div class="section-heading"><div><p class="eyebrow">EVALUACIONES</p><h2>Detalle por fecha</h2></div></div>
+        ${evaluaciones.length?`<label class="evaluation-picker">Seleccionar evaluación<select aria-label="Seleccionar evaluación" onchange="seleccionarEvaluacion(${alumnoId},this.value)">${opcionesEvaluacion}</select></label>
+          ${graficoHexagonal(evaluacionSeleccionada)}
+          <div class="skill-grid">${datosSkills}</div>
+          ${evaluacionSeleccionada?.observaciones?`<p class="performance-note"><b>Observaciones del entrenador</b><br>${esc(evaluacionSeleccionada.observaciones)}</p>`:'<p class="sub evaluation-no-notes">Sin observaciones para esta evaluación.</p>'}`
+          :'<p class="empty">Las evaluaciones aparecerán aquí cuando se registre la primera.</p>'}
+      </section>
+    </div>
+  </section>`;
+}
+function nuevaEval(id){
+  F('Nueva evaluación · '+nom(S.al.find(x=>x.id==id)),[{n:'fecha',l:'Fecha',t:'date',v:hoy()},...SK.map(([k,t])=>({n:k,l:t+' (9 a 100)',t:'number',v:50,x:'min=9 max=100'})),{n:'observaciones',l:'Observaciones',r:0}],
+    v=>post('ev',{alumno_id:id,fecha:v.fecha,...Object.fromEntries(SK.map(([k])=>[k,+v[k]])),observaciones:v.observaciones}));
+}
+function nuevaMedida(id){
+  F('Medición antropométrica · '+nom(S.al.find(x=>x.id==id)),[
+    {n:'fecha',l:'Fecha',t:'date',v:hoy()},
+    {n:'estatura_cm',l:'Estatura (cm)',t:'number',v:'',x:'min=1 max=300 step=0.1'},
+    {n:'peso_kg',l:'Peso (kg)',t:'number',v:'',x:'min=1 max=400 step=0.1'},
+    {n:'masa_grasa_pct',l:'Masa grasa (%)',t:'number',v:'',x:'min=0 max=100 step=0.1'},
+    {n:'observaciones',l:'Observaciones',r:0},
+  ],async v=>{
+    await api('/evaluaciones/antropometricas','POST',{
+      alumno_id:id,
+      fecha:v.fecha,
+      estatura_cm:Number(v.estatura_cm),
+      peso_kg:Number(v.peso_kg),
+      masa_grasa_pct:Number(v.masa_grasa_pct),
+      observaciones:v.observaciones,
+    });
+    await load();
+    render();
+  });
+}
+function pagarObligacion(suscripcionId, medioPago='NEQUI'){
+  const obligacion=S.obligaciones.find(item=>item.suscripcion_id===suscripcionId);
+  if(!obligacion)return;
+  if(!METODOS.includes(medioPago))return alert('Selecciona NEQUI o DAVIPLATA como medio de pago.');
+  const saldo=Number(obligacion.saldo_pendiente)||0;
+  const recargo=Number(obligacion.recargo_extemporaneo)||0;
+  const pagoExtemporaneo=recargo>0||String(obligacion.fecha_fin)<hoy();
+  const d=$('#d');
+  d.innerHTML=`<form id="form-solicitud-pago" enctype="multipart/form-data">
+    <h3>Reportar pago · ${medioPago}</h3>
+    <p class="sub">${g(obligacion,'alumno')} · ${g(obligacion,'plan')}</p>
+    <div class="card"><b>Pago electrónico</b>
+      <p>Envía el pago por NEQUI o DAVIPLATA al número <b>3143449998</b>. Después de pagar, adjunta el soporte.</p>
+      ${recargo?`<p>Recargo extemporáneo: <b>${$$(recargo)}</b></p>`:''}
+    </div>
+    <p>Saldo pendiente: <b>${$$(saldo)}</b></p>
+    <label>Monto pagado<input name="monto" type="number" min="${pagoExtemporaneo?saldo:0.01}" max="${saldo}" step="0.01" value="${saldo.toFixed(2)}" ${pagoExtemporaneo?'readonly':''} required></label>
+    <label>Referencia / número de operación (opcional)<input name="referencia" maxlength="100"></label>
+    <label>Comprobante PDF, PNG o JPEG (máximo 5 MB)<input name="comprobante" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" required></label>
+    <p class="sub">El pago queda pendiente hasta que administración verifique el soporte. Si está vencido, el sistema exige el saldo completo con el recargo.</p>
+    <p id="solicitud-pago-error" class="empty" role="alert"></p>
+    <div class="f"><button class="btn sec" value="x" formnovalidate>Cancelar</button><button class="btn" value="ok">Enviar comprobante</button></div>
+  </form>`;
+  d.showModal();
+  const form=d.querySelector('#form-solicitud-pago');
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(event.submitter.value!=='ok')return d.close();
+    const archivo=form.elements.comprobante.files[0];
+    if(!archivo)return;
+    if(archivo.size>5*1024*1024){
+      d.querySelector('#solicitud-pago-error').textContent='El comprobante supera el límite de 5 MB.';
+      return;
+    }
+    const data=new FormData(form);
+    data.append('suscripcion_id',String(suscripcionId));
+    data.append('medio_pago',medioPago);
+    try{
+      const response=await fetch('/portal/solicitudes-pago',{
+        method:'POST',
+        headers:tok()?{Authorization:'Bearer '+tok()}:{},
+        body:data,
+      });
+      const body=await response.json().catch(()=>({}));
+      if(!response.ok)throw new Error(typeof body.detail==='string'?body.detail:'Error '+response.status);
+      await load();
+      d.close();
+      render();
+      alert(body.mensaje||'Comprobante enviado para revisión.');
+    }catch(error){
+      d.querySelector('#solicitud-pago-error').textContent='No se pudo enviar: '+error.message;
+    }
+  };
+}
+async function descargarReporte(alumnoId=null){
+  try{
+    const url='/reportes/exportar-excel'+(alumnoId?`?alumno_id=${encodeURIComponent(alumnoId)}`:'');
+    const response=await fetch(url,{headers:tok()?{Authorization:'Bearer '+tok()}:{}})
+    if(!response.ok){
+      const body=await response.json().catch(()=>({}));
+      throw new Error(body.detail||'Error '+response.status);
+    }
+    const archivo=URL.createObjectURL(await response.blob())
+    const link=document.createElement('a')
+    link.href=archivo
+    link.download=alumnoId?`reporte_deportista_${alumnoId}.xlsx`:'reporte_consolidado_fvc.xlsx'
+    document.body.append(link)
+    link.click()
+    link.remove()
+    setTimeout(()=>URL.revokeObjectURL(archivo),1000)
+  }catch(error){alert('No se pudo descargar el reporte: '+error.message)}
+}
+function nuevoMovimiento(){
+  const categoriasIngreso=[
+    'Ingresos de actividades ordinarias',
+    'Otros ingresos',
+  ];
+  const categoriasGasto=[
+    'Costos de ventas y operación',
+    'Gastos de administración y ventas',
+    'Gastos financieros y otros',
+  ];
+  const d=$('#d');
+  d.innerHTML=`<form id="form-movimiento"><h3>Registrar ingreso o gasto</h3>
+    <label>Tipo<select name="tipo"><option value="Ingreso">Ingreso</option><option value="Gasto">Gasto</option></select></label>
+    <label>Categoría<select name="categoria"></select></label>
+    <label>Concepto<input name="concepto" maxlength="160" required></label>
+    <label>Valor<input name="monto" type="number" min="0.01" step="0.01" required></label>
+    <label>Fecha<input name="fecha" type="date" value="${hoy()}" required></label>
+    <label>Referencia (opcional)<input name="referencia" maxlength="100"></label>
+    <p id="movimiento-error" class="empty" role="alert"></p>
+    <div class="f"><button class="btn sec" value="x" formnovalidate>Cancelar</button><button class="btn" value="ok">Guardar</button></div>
+  </form>`;
+  d.showModal();
+  const form=d.querySelector('#form-movimiento');
+  const actualizarCategorias=()=>{
+    const valores=form.elements.tipo.value==='Ingreso'?categoriasIngreso:categoriasGasto;
+    form.elements.categoria.innerHTML=valores.map(item=>`<option value="${esc(item)}">${esc(item)}</option>`).join('');
+  };
+  form.elements.tipo.onchange=actualizarCategorias;
+  actualizarCategorias();
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(event.submitter.value!=='ok')return d.close();
+    const data=new FormData(form);
+    try{
+      await api('/finanzas/movimientos','POST',{
+        tipo:data.get('tipo'),
+        categoria:data.get('categoria'),
+        concepto:data.get('concepto').trim(),
+        monto:Number(data.get('monto')),
+        fecha:data.get('fecha'),
+        referencia:data.get('referencia').trim()||null,
+      });
+      await load();
+      d.close();
+      render();
+    }catch(error){
+      d.querySelector('#movimiento-error').textContent='No se pudo guardar: '+error.message;
+    }
+  };
+}
+async function eliminarMovimiento(id){
+  if(!confirm('¿Eliminar este movimiento manual?'))return;
+  try{await api(`/finanzas/movimientos/${id}`,'DELETE');await load();render()}
+  catch(error){alert('No se pudo eliminar: '+error.message)}
+}
+async function abrirArchivoProtegido(ruta){
+  const ventana=window.open('','_blank');
+  if(!ventana)return alert('Permite ventanas emergentes para abrir el archivo.');
+  try{
+    const response=await fetch(ruta,{headers:{Authorization:'Bearer '+tok()}});
+    if(!response.ok)throw new Error('No se pudo abrir el archivo (HTTP '+response.status+').');
+    const archivo=URL.createObjectURL(await response.blob());
+    ventana.location.href=archivo;
+    setTimeout(()=>URL.revokeObjectURL(archivo),60000);
+  }catch(error){
+    ventana.close();
+    alert(error.message);
+  }
+}
+const verComprobantePropio=id=>abrirArchivoProtegido(`/portal/mis-solicitudes-pago/${id}/comprobante`);
+const verReciboPortal=id=>abrirArchivoProtegido(`/portal/mis-pagos/${id}/recibo`);
+const contenidoVisibleKit=kit=>String(kit?.contenido||'').trim()
+  ?`<div class="kit-content"><b>Contenido del kit</b><p>${esc(kit.contenido.trim())}</p></div>`
+  :'<div class="kit-content"><b>Contenido por confirmar</b><p>Consulta con administración para conocer los artículos incluidos.</p></div>';
+function solicitarKit(alumnoId=null){
+  const disponibles=(S.kits||[]).filter(kit=>kit.activo&&Number(kit.precio)>0);
+  if(!disponibles.length)return alert('Los kits todavía no están disponibles para compra.');
+  if(!S.al.length)return alert('No hay deportistas vinculados a esta cuenta.');
+  const alumnoSeleccionado=S.al.find(alumno=>alumno.id===Number(alumnoId))||S.al[0];
+  const tipoSugerido=alumnoSeleccionado.sexo==='Masculino'?'Mas':alumnoSeleccionado.sexo==='Femenino'?'Fem':null;
+  const tipoSeleccionado=disponibles.find(kit=>kit.tipo===tipoSugerido)?.tipo;
+  const d=$('#d');
+  d.innerHTML=`<form id="form-solicitud-kit" enctype="multipart/form-data">
+    <h3>Comprar kit deportivo</h3>
+    <label>Deportista<select name="alumno_id" required>${S.al.map(a=>`<option value="${a.id}" ${a.id===alumnoSeleccionado.id?'selected':''}>${nom(a)}</option>`).join('')}</select></label>
+    <label>Kit<select name="tipo" required>${disponibles.map(kit=>`<option value="${esc(kit.tipo)}" ${kit.tipo===tipoSeleccionado?'selected':''}>${esc(kit.nombre)} · ${$$(kit.precio)}</option>`).join('')}</select></label>
+    <div id="contenido-kit-seleccionado">${contenidoVisibleKit(disponibles.find(kit=>kit.tipo===tipoSeleccionado)||disponibles[0])}</div>
+    <label>Talla (opcional)<input name="talla" maxlength="20" placeholder="Ej. 12, S, M, L"></label>
+    <label>Medio de pago<select name="medio_pago" required><option value="NEQUI">NEQUI</option><option value="DAVIPLATA">DAVIPLATA</option></select></label>
+    <div class="card"><b>Pago electrónico</b><p>Realiza el pago al número <b>3143449998</b> y adjunta el comprobante.</p></div>
+    <label>Referencia / número de operación<input name="referencia" maxlength="100"></label>
+    <label>Comprobante PDF, PNG o JPEG (máximo 5 MB)<input name="comprobante" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" required></label>
+    <p id="solicitud-kit-error" class="empty" role="alert"></p>
+    <div class="f"><button class="btn sec" type="button" id="cancelar-solicitud-kit">Cancelar</button><button class="btn" type="submit">Enviar compra</button></div>
+  </form>`;
+  d.showModal();
+  const form=d.querySelector('#form-solicitud-kit');
+  form.elements.tipo.onchange=()=>{
+    const kit=disponibles.find(item=>item.tipo===form.elements.tipo.value);
+    d.querySelector('#contenido-kit-seleccionado').innerHTML=contenidoVisibleKit(kit);
+  };
+  d.querySelector('#cancelar-solicitud-kit').onclick=()=>d.close();
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const archivo=form.elements.comprobante.files[0];
+    if(!archivo)return;
+    if(archivo.size>5*1024*1024){
+      d.querySelector('#solicitud-kit-error').textContent='El comprobante supera el límite de 5 MB.';
+      return;
+    }
+    try{
+      w();
+      const response=await fetch('/kits/solicitudes',{
+        method:'POST',
+        headers:tok()?{Authorization:'Bearer '+tok()}:{},
+        body:new FormData(form),
+      });
+      const body=await response.json().catch(()=>({}));
+      if(!response.ok)throw new Error(body.detail||'Error '+response.status);
+      await load();
+      d.close();
+      render();
+      alert(body.mensaje||'Solicitud de compra enviada.');
+    }catch(error){
+      d.querySelector('#solicitud-kit-error').textContent='No se pudo enviar la solicitud: '+error.message;
+    }
+  };
+}
+function editarPrecioKit(tipo){
+  const kit=S.kits.find(item=>item.tipo===tipo);
+  if(!kit)return;
+  F('Configurar '+g(kit,'nombre'),[
+    {n:'nombre',l:'Nombre del kit',v:kit.nombre},
+    {n:'contenido',l:'Contenido del kit (artículos incluidos)',v:kit.contenido||'',x:'maxlength="1000" placeholder="Ej. camiseta, pantaloneta y medias"',r:0},
+    {n:'precio',l:'Precio',t:'number',v:kit.precio,x:'min=0 step=0.01'},
+    {n:'activo',l:'Disponibilidad',o:[['true','Disponible'],['false','No disponible']],v:String(kit.activo)},
+  ],async valores=>{
+    await api(`/kits/${tipo}/precio`,'PUT',{
+      nombre:valores.nombre.trim(),
+      contenido:valores.contenido.trim(),
+      precio:Number(valores.precio),
+      activo:valores.activo==='true',
+    });
+    await load();
+  });
+}
+async function revisarSolicitudKit(id,aprobar){
+  if(!aprobar){
+    const observacion=prompt('Motivo del rechazo:');
+    if(observacion===null)return;
+    const datos=new FormData();
+    datos.append('observacion',observacion);
+    try{
+      const response=await fetch(`/kits/solicitudes/${id}/rechazar`,{
+        method:'POST',
+        headers:tok()?{Authorization:'Bearer '+tok()}:{},
+        body:datos,
+      });
+      const body=await response.json().catch(()=>({}));
+      if(!response.ok)throw new Error(body.detail||'Error '+response.status);
+    }catch(error){return alert('No se pudo rechazar la compra: '+error.message)}
+  }else{
+    if(!confirm('¿Confirmar el pago y registrar la venta del kit en ingresos?'))return;
+    try{await api(`/kits/solicitudes/${id}/aprobar`,'POST')}
+    catch(error){return alert('No se pudo aprobar la compra: '+error.message)}
+  }
+  await load();
+  render();
+}
+async function actualizarPagosPortal(){
+  try{await load();render()}catch(error){alert('No se pudo actualizar el historial: '+error.message)}
+}
+function seleccionarDeportista(id){
+  const actual=location.hash.slice(1).split('/')[0];
+  const seccion=['cobros','sesiones','asistencia'].includes(actual)?actual:'rendimiento';
+  location.hash=`#${seccion}/${encodeURIComponent(id)}`;
+}
+async function verComprobantePago(id){
+  const ventana=window.open('','_blank');
+  if(!ventana)return alert('Permite ventanas emergentes para ver el comprobante.');
+  try{
+    const response=await fetch(`/pagos/solicitudes/${id}/comprobante`,{headers:{Authorization:'Bearer '+tok()}});
+    if(!response.ok)throw new Error('No se pudo abrir el comprobante (HTTP '+response.status+').');
+    const archivo=URL.createObjectURL(await response.blob());
+    ventana.location.href=archivo;
+    setTimeout(()=>URL.revokeObjectURL(archivo),60000);
+  }catch(error){
+    ventana?.close();
+    alert(error.message);
+  }
+}
+async function aprobarSolicitudPago(id){
+  if(!confirm('¿Aprobar esta solicitud? Se registrará un pago y se actualizará el saldo.'))return;
+  try{
+    const resultado=await api(`/pagos/solicitudes/${id}/aprobar`,'POST');
+    await load();
+    render();
+    if(resultado.correo_notificado===false)alert('El pago quedó aprobado, pero no se enviaron las notificaciones por correo. Revisa la configuración SMTP y los registros del servidor.');
+  }catch(error){
+    alert('No se pudo aprobar: '+error.message);
+  }
+}
+async function rechazarSolicitudPago(id){
+  const observacion=prompt('Motivo del rechazo (se compartirá con quien envió el comprobante):');
+  if(observacion===null)return;
+  try{
+    await api(`/pagos/solicitudes/${id}/rechazar`,'POST',{observacion});
+    await load();
+    render();
+  }catch(error){
+    alert('No se pudo rechazar: '+error.message);
+  }
+}
+async function actualizarSolicitudesPago(){
+  try{
+    S.solicitudes_pago=await api('/pagos/solicitudes');
+    render();
+  }catch(error){
+    if(error!==0)alert('No se pudieron actualizar las solicitudes de pago pendientes: '+error.message);
+  }
+}
+function editarAlumno(id){
+  const a=S.al.find(x=>x.id==id);
+  const d=$('#d');
+  d.innerHTML=`<form id="form-editar-alumno" enctype="multipart/form-data"><h3>Editar datos · ${esc(nom(a))}</h3>
+    <div class="avatar-edit-preview">${avatar(a)}</div>
+    <label>Documento<input name="documento" value="${esc(a.documento||'')}" maxlength="20" required></label>
+    <label>Nombre completo<input name="nombre_completo" value="${esc(nom(a))}" maxlength="120" required></label>
+    <label>Fecha de nacimiento<input name="fecha_nacimiento" type="date" value="${esc(a.fecha_nacimiento||'')}"></label>
+    <label>Sexo<select name="sexo"><option value="">Sin especificar</option><option value="Masculino" ${a.sexo==='Masculino'?'selected':''}>Masculino</option><option value="Femenino" ${a.sexo==='Femenino'?'selected':''}>Femenino</option></select></label>
+    <label>Nombre del acudiente<input name="nombre_acudiente" value="${esc(a.nombre_acudiente||'')}" maxlength="120"></label>
+    <label>WhatsApp del acudiente<input name="telefono_acudiente" type="tel" value="${esc(a.telefono_acudiente||'')}" maxlength="20"></label>
+    <label>Teléfono del deportista<input name="telefono" type="tel" value="${esc(a.telefono||'')}" maxlength="20"></label>
+    <label class="file-field">Foto/avatar<input name="avatar" type="file" accept="image/jpeg,image/png,image/webp"></label>
+    ${a.avatar_url?'<button class="btn sec" id="eliminar-avatar" type="button">Eliminar avatar actual</button>':''}
+    <p class="sub">JPG, PNG o WEBP. Máximo 3 MB.</p>
+    <div class="f"><button class="btn sec" value="x" formnovalidate>Cancelar</button><button class="btn" value="ok">Guardar</button></div>
+  </form>`;
+  d.showModal();
+  const form=d.querySelector('#form-editar-alumno');
+  const eliminar=d.querySelector('#eliminar-avatar');
+  if(eliminar)eliminar.onclick=async()=>{
+    if(!confirm('¿Eliminar el avatar de este deportista?'))return;
+    try{w();await api('/alumnos/'+id+'/avatar','DELETE');await load();d.close();render()}
+    catch(error){alert('No se pudo eliminar el avatar: '+error.message)}
+  };
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(event.submitter.value!='ok')return d.close();
+    const data=new FormData(form);
+    const payload={
+      documento:data.get('documento').trim(),
+      nombre_completo:data.get('nombre_completo').trim(),
+      sexo:data.get('sexo')||null,
+      fecha_nacimiento:data.get('fecha_nacimiento')||null,
+      nombre_acudiente:data.get('nombre_acudiente').trim()||null,
+      telefono_acudiente:data.get('telefono_acudiente').trim()||null,
+      telefono:data.get('telefono').trim()||null,
+      categoria:a.categoria,
+    };
+    try{
+      w();
+      await api('/alumnos/'+id,'PUT',payload);
+      const archivo=data.get('avatar');
+      if(archivo instanceof File&&archivo.size){
+        if(archivo.size>3*1024*1024)throw new Error('El avatar supera el límite de 3 MB.');
+        const imagen=new FormData();
+        imagen.append('archivo',archivo);
+        const response=await fetch('/alumnos/'+id+'/avatar',{
+          method:'POST',
+          headers:tok()?{Authorization:'Bearer '+tok()}:{},
+          body:imagen,
+        });
+        const body=await response.json().catch(()=>({}));
+        if(!response.ok)throw new Error(body.detail||'No se pudo subir el avatar.');
+      }
+      await load();
+      d.close();
+      render();
+    }catch(error){alert('No se pudieron guardar los datos: '+error.message)}
+  };
+}
+async function estadoAlumno(id,v){try{w();await api('/alumnos/'+id+'/estado','PATCH',{activo:v});await load();render()}catch(x){alert('No se pudo cambiar el estado: '+x.message)}}
+
+/* ---- páginas ---- */
+function panelSolicitudesPago(solicitudes){
+  return`<section class="card"><div class="top payment-review-head"><div><h2>Transferencias pendientes (${solicitudes.length})</h2><p class="sub">Revisa el comprobante y aprueba o rechaza la solicitud.</p></div><button class="btn sec" onclick="actualizarSolicitudesPago()">Actualizar</button></div>
+    ${solicitudes.length?solicitudes.map(item=>`<div class="r"><div><b>${g(item,'alumno')} · ${$$(item.monto)}</b><small>${g(item,'medio_pago')} · ${g(item,'plan')} · enviado por ${g(item,'usuario')} · ${g(item,'creado_en')}</small>${item.referencia?`<small>Referencia: ${g(item,'referencia')}</small>`:''}</div><div class="payment-review-actions"><button class="btn sec" onclick="verComprobantePago(${item.id})">Ver comprobante</button> <button class="btn" onclick="aprobarSolicitudPago(${item.id})">Aprobar</button> <button class="btn sec" onclick="rechazarSolicitudPago(${item.id})">Rechazar</button></div></div>`).join(''):'<p class="empty">No hay pagos pendientes de aprobación.</p>'}
+  </section>`;
+}
+function estadoSesionPortal(alumno,sesion){
+  const marca=asistenciaDeSesion(alumno.id,sesion);
+  if(marca)return marca.presente===false?'ausente':'asistio';
+  return new Date(sesion.fecha_hora)>=new Date()?'programada':'sin-registro';
+}
+function cambiarMesCalendario(incremento){
+  mesPortal=new Date(mesPortal.getFullYear(),mesPortal.getMonth()+incremento,1);
+  render();
+}
+function mesActualCalendario(){
+  mesPortal=new Date();
+  render();
+}
+function calendarioPortal(alumno){
+  const anio=mesPortal.getFullYear(),mes=mesPortal.getMonth();
+  const inicioMes=new Date(anio,mes,1);
+  const finMes=new Date(anio,mes+1,0);
+  const diasPrevios=(inicioMes.getDay()+6)%7;
+  const inicioCalendario=new Date(anio,mes,1-diasPrevios);
+  const tituloMes=new Intl.DateTimeFormat('es-CO',{month:'long',year:'numeric'}).format(inicioMes);
+  const fechaLocal=fecha=>`${fecha.getFullYear()}-${String(fecha.getMonth()+1).padStart(2,'0')}-${String(fecha.getDate()).padStart(2,'0')}`;
+  const horaSesion=fecha=>new Intl.DateTimeFormat('es-CO',{hour:'numeric',minute:'2-digit'}).format(new Date(fecha));
+  const sesionesMes=S.sesiones.filter(sesion=>{
+    const fecha=String(sesion.fecha_hora).slice(0,10);
+    return sesion.categoria===alumno.categoria&&fecha>=fechaLocal(inicioMes)&&fecha<=fechaLocal(finMes);
+  });
+  const resumen={asistio:0,ausente:0,programada:0,sinRegistro:0};
+  sesionesMes.forEach(sesion=>{
+    const estado=estadoSesionPortal(alumno,sesion);
+    if(estado==='asistio')resumen.asistio++;
+    else if(estado==='ausente')resumen.ausente++;
+    else if(estado==='programada')resumen.programada++;
+    else resumen.sinRegistro++;
+  });
+  const dias=Array.from({length:42},(_,indice)=>{
+    const fecha=new Date(inicioCalendario);
+    fecha.setDate(inicioCalendario.getDate()+indice);
+    const iso=fechaLocal(fecha);
+    const sesionesDia=sesionesMes.filter(sesion=>String(sesion.fecha_hora).slice(0,10)===iso);
+    return`<div class="calendar-day ${fecha.getMonth()!==mes?'calendar-day--outside':''}" aria-label="${iso}">
+      <span class="calendar-day-number">${fecha.getDate()}</span>
+      <div class="calendar-events">${sesionesDia.map(sesion=>{
+        const estado=estadoSesionPortal(alumno,sesion);
+        const texto={asistio:'Asistió',ausente:'No asistió',programada:'Programada','sin-registro':'Sin marcar'}[estado];
+        return`<article class="calendar-event calendar-event--${estado}">
+          <span class="calendar-event-time">${horaSesion(sesion.fecha_hora)}</span>
+          <b>${g(sesion,'categoria')}</b>
+          <span>${texto}</span>
+          ${sesion.descripcion?`<small>${g(sesion,'descripcion')}</small>`:''}
+        </article>`;
+      }).join('')}</div>
+    </div>`;
+  }).join('');
+  const encabezados=['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'].map(dia=>`<span>${dia}</span>`).join('');
+  const metricas=`<div class="calendar-summary">
+    <div><b>${resumen.asistio}</b><span>Asistencias</span></div>
+    <div><b>${resumen.ausente}</b><span>Ausencias registradas</span></div>
+    <div><b>${resumen.programada}</b><span>Próximas sesiones</span></div>
+    <div><b>${resumen.sinRegistro}</b><span>Sin marcar</span></div>
+  </div>`;
+  return`<section class="card calendar-card">
+    <div class="calendar-toolbar"><div><p class="eyebrow">SESIONES Y ASISTENCIA</p><h2>${tituloMes}</h2></div>
+      <div class="calendar-nav"><button class="btn sec" aria-label="Mes anterior" onclick="cambiarMesCalendario(-1)">‹</button><button class="btn sec" onclick="mesActualCalendario()">Hoy</button><button class="btn sec" aria-label="Mes siguiente" onclick="cambiarMesCalendario(1)">›</button></div>
+    </div>
+    ${metricas}
+    <div class="calendar-legend"><span><i class="legend-dot legend-dot--present"></i>Asistió</span><span><i class="legend-dot legend-dot--absent"></i>No asistió</span><span><i class="legend-dot legend-dot--scheduled"></i>Programada</span><span><i class="legend-dot legend-dot--unmarked"></i>Sin marcar</span></div>
+    <div class="training-calendar" aria-label="Sesiones de ${tituloMes}">
+      <div class="calendar-weekdays">${encabezados}</div>
+      <div class="calendar-days">${dias}</div>
+    </div>
+    ${sesionesMes.length?'':'<p class="empty">No hay sesiones programadas para esta categoría en este mes.</p>'}
+    <p class="calendar-note">Las ausencias aparecen cuando el coach o la administración las registra. Una sesión sin marca no se cuenta como falta.</p>
+  </section>`;
+}
+const P={
+inicio(){
+  const fecha=new Intl.DateTimeFormat('es-CO',{weekday:'long',day:'numeric',month:'long'}).format(new Date());
+  if(S.me.rol==='entrenador'){
+    const hoyAs=S.as.filter(a=>String(a.fecha)===hoy());
+    return`<section class="dashboard-hero"><div><p class="eyebrow">${fecha} · PANEL DE ENTRENAMIENTO</p><h1>Hola, ${g(S.me,'username')}</h1><p>Tu equipo y su progreso, en un solo lugar.</p></div><div class="hero-icon">${icon('chart',30)}</div></section>
+    <div class="metrics-grid"><div class="metric-card"><span class="metric-icon">${icon('users')}</span><div><span>Deportistas activos</span><b>${S.al.filter(act).length}</b></div></div><div class="metric-card"><span class="metric-icon">${icon('check')}</span><div><span>Asistencias de hoy</span><b>${hoyAs.length}</b></div></div></div>
+    <div class="quick-actions"><a class="quick-action" href="#alumnos">${icon('users')}<span>Ver deportistas</span></a><a class="quick-action" href="#asistencia">${icon('check')}<span>Tomar asistencia</span></a><a class="quick-action" href="#horas">${icon('calendar')}<span>Registrar horas</span></a></div>
+    ${rendBase()}`;
+  }
+  const administrador=S.me.rol==='administrador';
+  const m=hoy().slice(0,7),ing=S.pa.filter(p=>mes(p)==m).reduce((s,p)=>s+monto(p),0),pc=porCobrar();
+  const activos=S.al.filter(act).length;
+  return`<section class="dashboard-hero"><div><p class="eyebrow">${fecha} · RESUMEN DE LA ESCUELA</p><h1>Hola, equipo FVC</h1><p>Un vistazo a la actividad y las prioridades de hoy.</p></div><div class="hero-icon">${icon('chart',30)}</div></section>
+  <div class="metrics-grid"><div class="metric-card featured"><span class="metric-icon">${icon('wallet')}</span><div><span>Ingresos del mes</span><b>${$$(ing)}</b><small>Mes actual</small></div></div><div class="metric-card"><span class="metric-icon">${icon('users')}</span><div><span>Deportistas activos</span><b>${activos}</b><small>En la escuela</small></div></div><div class="metric-card"><span class="metric-icon">${icon('tag')}</span><div><span>Por cobrar</span><b>${pc.length}</b><small>Requieren seguimiento</small></div></div><div class="metric-card"><span class="metric-icon">${icon('check')}</span><div><span>Asistencia</span><b>${pctAs(S.as)}%</b><small>Registros acumulados</small></div></div></div>
+  <section class="quick-actions"><a class="quick-action" href="#alumnos" onclick="setTimeout(nuevoAlumno,50)">${icon('users')}<span>Nuevo deportista</span></a>${administrador?`<button class="quick-action" onclick="elegirAlumno()">${icon('wallet')}<span>Registrar pago</span></button>`:''}<a class="quick-action" href="#asistencia">${icon('check')}<span>Tomar asistencia</span></a></section>
+  <div class="dashboard-columns"><section class="card"><div class="section-heading"><div><p class="eyebrow">SEGUIMIENTO</p><h2>Por cobrar</h2></div><a href="#pagos">Ver pagos</a></div>${pc.length?pc.slice(0,5).map(x=>`<div class="r"><div><b>${nom(x.a)}</b><small>${g(x.a,'categoria')} · ${x.e[2]}</small></div><span class="p ${x.e[1]}">${x.e[0]}</span></div>`).join(''):'<p class="empty">Todos los deportistas están al día.</p>'}</section><section class="card"><div class="section-heading"><div><p class="eyebrow">COMPOSICIÓN</p><h2>Deportistas por categoría</h2></div></div>${cats().map(c=>{const n=S.al.filter(a=>act(a)&&g(a,'categoria')==c).length,t=activos||1;return bar(c,100*n/t,n)}).join('')||'<p class="empty">Aún no hay categorías registradas.</p>'}</section></div>
+  ${rendBase()}`;
+},
+alumnos(){
+  const puedeGestionar=['administrador','colaborador'].includes(S.me.rol);
+  const administrador=S.me.rol==='administrador';
+  const acciones=puedeGestionar?`<div class="student-actions"><button class="btn" onclick="nuevoAlumno()">+ Nuevo deportista</button><button class="btn sec" onclick="importarDeportistas()">Importar desde Excel</button></div>`:'';
+  const filtro=filtros.alumnos;
+  const lista=S.al.filter(a=>
+    coincide(filtro.texto,nom(a),a.documento,a.telefono,a.telefono_acudiente)
+    &&(!filtro.categoria||a.categoria===filtro.categoria)
+    &&(!filtro.estado||(filtro.estado==='activo'?act(a):!act(a)))
+  );
+  return`<div class="top"><div><h1>Deportistas</h1><p class="sub">${S.al.length} registrados</p></div>${acciones}</div>
+  <div class="filter-grid">
+    <label>Buscar<input id="filtro-alumnos-texto" type="search" placeholder="Nombre, documento o teléfono" value="${esc(filtro.texto)}" oninput="cambiarFiltro('alumnos','texto',this.value)"></label>
+    <label>Categoría<select onchange="cambiarFiltro('alumnos','categoria',this.value)">${opcionesFiltro([['','Todas'],...cats().map(c=>[c,c])],filtro.categoria)}</select></label>
+    <label>Estado<select onchange="cambiarFiltro('alumnos','estado',this.value)">${opcionesFiltro([['','Todos'],['activo','Activos'],['inactivo','Inactivos']],filtro.estado)}</select></label>
+    <button class="btn sec clear-filter" onclick="limpiarFiltros('alumnos')">Limpiar filtros</button>
+  </div>
+  <div class="card"><p class="sub">${lista.length} de ${S.al.length} deportistas</p>${lista.length?lista.map(a=>{const e=est(a);return`<div class="r athlete-row">${avatar(a)}<a href="#alumno/${a.id}" style="color:inherit;text-decoration:none"><b>${nom(a)}</b><small>${g(a,'categoria')} · ${g(a,'telefono_acudiente','telefono')||'sin teléfono'}${act(a)?'':' · Inactivo'}</small></a><div><span class="p ${e[1]}">${e[0]}</span>${administrador?` <button class="btn sec" onclick="cobrar(${a.id})">Cobrar</button>`:''}</div></div>`}).join(''):S.al.length?'<p class="empty">No hay deportistas que coincidan con los filtros.</p>':'<p class="empty">Aún no hay deportistas. Agrega el primero o impórtalos desde Excel.</p>'}</div>`;
+},
+portal(deportistaId,seccion='rendimiento'){
+  const acudiente=S.me.rol==='acudiente';
+  if(!S.al.length)return`<section class="performance-hero"><p class="eyebrow">PERFIL DEPORTIVO</p><h1>${acudiente?'Aún no hay deportistas vinculados':'Tu perfil deportivo'}</h1><p>Contacta a la administración para vincular una ficha a este acceso.</p></section>`;
+  const a=S.al.find(item=>item.id===Number(deportistaId))||S.al[0];
+  const asistencias=S.as.filter(item=>item.alumno_id===a.id).sort((x,y)=>String(y.fecha).localeCompare(String(x.fecha)));
+  const evaluaciones=evs(a.id);
+  const obligaciones=S.obligaciones.filter(item=>item.alumno_id===a.id);
+  const solicitudes=S.mis_solicitudes_pago.filter(item=>item.alumno_id===a.id);
+  const pagos=S.mis_pagos.filter(item=>item.alumno_id===a.id);
+  const comprasKit=S.mis_kits.filter(item=>item.alumno_id===a.id);
+  const uniformeCompleto=comprasKit.some(item=>item.estado==='Aprobada');
+  const compraEnRevision=comprasKit.some(item=>item.estado==='Pendiente');
+  const ultimaCompraKit=[...comprasKit].sort((x,y)=>String(y.creado_en).localeCompare(String(x.creado_en)))[0];
+  const kitsComprables=S.kits.some(item=>item.activo&&Number(item.precio)>0);
+  const estadoUniforme=uniformeCompleto
+    ?['Uniforme completo','ok','Compra aprobada']
+    :compraEnRevision
+      ?['Compra en revisión','w','El soporte está pendiente de aprobación']
+      :['Pendiente de compra','e',ultimaCompraKit?.estado==='Rechazada'
+        ?`Última solicitud rechazada${ultimaCompraKit.observacion_admin?': '+g(ultimaCompraKit,'observacion_admin'):''}`
+        :'Aún no hay una compra aprobada'];
+  const saldoTotal=obligaciones.reduce((total,item)=>total+(Number(item.saldo_pendiente)||0),0);
+  const selector=acudiente&&S.al.length>1?`<label class="athlete-picker">Seleccionar deportista<select aria-label="Seleccionar deportista" onchange="seleccionarDeportista(this.value)">${S.al.map(item=>`<option value="${item.id}" ${item.id===a.id?'selected':''}>${nom(item)}</option>`).join('')}</select></label>`:'';
+  const siguiente=proximaSesion(a.categoria);
+  const tarjetaSesion=`<section class="card next-session"><div><p class="eyebrow">PRÓXIMA SESIÓN</p><h2>${siguiente?fechaSesion(siguiente.fecha_hora):'Sin sesión programada'}</h2><p>${siguiente?`${g(siguiente,'categoria')}${siguiente.descripcion?' · '+g(siguiente,'descripcion'):''}`:'Aún no hay una próxima sesión para esta categoría.'}</p></div>${icon('calendar',24)}</section>`;
+  const titulo={
+    cobros:'Cobros y pagos',
+    sesiones:'Sesiones y asistencia',
+  }[seccion]||(acudiente?'Rendimiento deportivo':'Mi rendimiento');
+  const descripcion={
+    cobros:'Consulta tus saldos, pagos y comprobantes.',
+    sesiones:'Consulta en un solo calendario los entrenamientos y la asistencia registrada en cada sesión.',
+  }[seccion]||(acudiente?'Consulta el progreso de cada deportista vinculado.':'Resumen de tu progreso, asistencia y evaluaciones.');
+  if(seccion==='sesiones'){
+    return`<div class="portal-heading"><div><p class="eyebrow">${acudiente?'PANEL FAMILIAR':'MI ESPACIO DEPORTIVO'}</p><h1>${titulo}</h1><p class="sub">${descripcion}</p></div>${selector}</div>
+      <section class="performance-hero"><div class="performance-profile">${avatar(a)}<div><p class="eyebrow">CALENDARIO DE ENTRENAMIENTOS Y ASISTENCIA</p><h2>${nom(a)}</h2><p>${g(a,'categoria')} · Ingreso al club: ${fechaCorta(g(a,'fecha_ingreso'))}</p></div></div><span class="performance-tag">${icon('calendar')} Sesiones y asistencia</span></section>
+      ${calendarioPortal(a)}`;
+  }
+  const detalleAsistencias=asistenciasExpandido.has(a.id)
+    ?`<section class="card attendance-history" id="asistencia-detalle-${a.id}"><div class="section-heading"><div><p class="eyebrow">HISTORIAL COMPLETO</p><h2>Asistencias y faltas</h2></div></div>${asistencias.length?asistencias.map(item=>`<div class="r"><span>${fechaCorta(g(item,'fecha'))}</span><span class="p ${item.presente===false?'e':'ok'}">${item.presente===false?'No asistió':'Asistió'}</span></div>`).join(''):'<p class="empty">Aún no hay asistencias registradas.</p>'}</section>`
+    :'';
+  const uniforme=`<section class="card uniform-status"><div><p class="eyebrow">UNIFORME DEPORTIVO</p><h2>${estadoUniforme[0]}</h2><p class="sub">${estadoUniforme[2]}</p>${ultimaCompraKit?`<small>Última solicitud: ${g(ultimaCompraKit,'tipo_kit')} · ${fechaCorta(String(ultimaCompraKit.creado_en).slice(0,10))}</small>`:''}</div><div><span class="p ${estadoUniforme[1]}">${estadoUniforme[0]}</span>${kitsComprables?` <button class="btn sec" onclick="solicitarKit(${a.id})">${uniformeCompleto?'Comprar otro kit':'Comprar uniforme'}</button>`:''}</div></section>`;
+  const rendimiento=`${tarjetaSesion}${panelRendimiento(asistencias,evaluaciones,a.id)}${detalleAsistencias}`;
+  const cobros=`<div class="portal-columns ${pagos.length?'':'single'}"><section class="card"><div class="section-heading"><div><p class="eyebrow">ESTADO DE CUENTA</p><h2>Planes y pagos pendientes</h2></div></div>${obligaciones.length?`<p class="sub">Saldo pendiente: <b>${$$(saldoTotal)}</b></p>${obligaciones.map(item=>`<div class="r"><div><b>${g(item,'plan')}</b><small>${g(item,'estado_pago')} · vence ${g(item,'fecha_fin')}${Number(item.recargo_extemporaneo)>0?' · incluye recargo de '+$$(item.recargo_extemporaneo):''}</small></div><div><b>${$$(item.saldo_pendiente)}</b> <button class="btn sec" onclick="pagarObligacion(${item.suscripcion_id},'NEQUI')">NEQUI</button> <button class="btn sec" onclick="pagarObligacion(${item.suscripcion_id},'DAVIPLATA')">DAVIPLATA</button></div></div>`).join('')}`:'<p class="empty">No hay saldos pendientes.</p>'}</section>
+    ${pagos.length?`<section class="card"><h2>Pagos confirmados</h2>${pagos.map(item=>`<div class="r"><div><b>${$$(item.monto)}</b><small>${g(item,'metodo_pago')} · ${g(item,'fecha_pago')} · ${g(item,'referencia')}</small></div><button class="btn sec" onclick="verReciboPortal(${item.id})">Ver recibo</button></div>`).join('')}</section>`:''}</div>
+    ${solicitudes.length?`<section class="card"><div class="top" style="margin:0"><h2>Comprobantes enviados</h2><button class="btn sec" onclick="actualizarPagosPortal()">Actualizar</button></div>${solicitudes.map(item=>`<div class="r"><div><b>${g(item,'medio_pago')} · ${$$(item.monto)}</b><small>${g(item,'creado_en')} · ${g(item,'estado')}</small>${item.observacion_admin?`<small>Motivo: ${g(item,'observacion_admin')}</small>`:''}</div><div><span class="p ${item.estado==='Aprobada'?'ok':item.estado==='Rechazada'?'e':'w'}">${g(item,'estado')}</span>${item.tiene_comprobante?` <button class="btn sec" onclick="verComprobantePropio(${item.id})">Ver comprobante</button>`:''}</div></div>`).join('')}</section>`:''}`;
+  return`<div class="portal-heading"><div><p class="eyebrow">${acudiente?'PANEL FAMILIAR':'MI ESPACIO DEPORTIVO'}</p><h1>${titulo}</h1><p class="sub">${descripcion}</p></div>${selector}</div>
+    <section class="performance-hero"><div class="performance-profile">${avatar(a)}<div><p class="eyebrow">PERFIL DEPORTIVO</p><h2>${nom(a)}</h2><p>${g(a,'categoria')} · Documento ${g(a,'documento')}</p><p>Ingreso al club: ${fechaCorta(g(a,'fecha_ingreso'))}</p></div></div><span class="performance-tag">${icon(seccion==='cobros'?'wallet':'chart')} ${seccion==='cobros'?'Estado de cuenta':'Seguimiento deportivo'}</span></section>
+    ${uniforme}
+    ${seccion==='cobros'?cobros:rendimiento}`;
+},
+kits(){
+  const administrador=S.me.rol==='administrador';
+  if(administrador){
+    const pendientes=S.solicitudes_kit||[];
+    return`<div class="top"><div><h1>Kits deportivos</h1><p class="sub">Catálogo, precios y soportes de compra</p></div></div>
+      <div class="card"><h2>Catálogo</h2>${(S.kits||[]).map(kit=>`<div class="r"><div><b>${g(kit,'nombre')}</b><small>${kit.activo?'Disponible':'No disponible'} · ${Number(kit.precio)>0?$$(kit.precio):'Precio sin configurar'}</small>${kit.contenido?`<small>Incluye: ${g(kit,'contenido')}</small>`:'<small>Contenido por confirmar</small>'}</div><button class="btn sec" onclick="editarPrecioKit('${esc(kit.tipo)}')">Editar kit</button></div>`).join('')}</div>
+      <div class="card"><h2>Compras pendientes (${pendientes.length})</h2>${pendientes.length?pendientes.map(item=>`<div class="r"><div><b>${g(item,'alumno')} · ${g(item,'tipo_kit')}</b><small>${$$(item.monto)} · Talla ${g(item,'talla')||'sin especificar'} · ${g(item,'medio_pago')} · ${g(item,'creado_en')}</small>${item.referencia?`<small>Referencia: ${g(item,'referencia')}</small>`:''}</div><div><button class="btn sec" onclick="abrirArchivoProtegido('/kits/solicitudes/${item.id}/comprobante')">Ver soporte</button> <button class="btn" onclick="revisarSolicitudKit(${item.id},true)">Aprobar</button> <button class="btn sec" onclick="revisarSolicitudKit(${item.id},false)">Rechazar</button></div></div>`).join(''):'<p class="empty">No hay compras pendientes de revisión.</p>'}</div>`;
+  }
+  const disponibles=(S.kits||[]).filter(kit=>kit.activo);
+  return`<div class="top"><div><h1>Kits deportivos</h1><p class="sub">Compra y solicita el kit masculino o femenino</p></div><button class="btn" onclick="solicitarKit()">Comprar kit</button></div>
+    <div class="card"><h2>Catálogo</h2>${disponibles.length?disponibles.map(kit=>`<div class="kit-catalog-item"><div class="r"><div><b>${g(kit,'nombre')}</b><small>${Number(kit.precio)>0?$$(kit.precio):'Precio aún no configurado'}</small></div></div>${contenidoVisibleKit(kit)}</div>`).join(''):'<p class="empty">No hay kits disponibles por el momento.</p>'}</div>
+    <div class="card"><h2>Mis compras</h2>${(S.mis_kits||[]).length?S.mis_kits.map(item=>`<div class="r"><div><b>${g(item,'tipo_kit')} · ${$$(item.monto)}</b><small>${g(item,'alumno')} · Talla ${g(item,'talla')||'sin especificar'} · ${g(item,'medio_pago')} · ${g(item,'creado_en')}</small>${item.observacion_admin?`<small>Motivo: ${g(item,'observacion_admin')}</small>`:''}</div><span class="p ${item.estado==='Aprobada'?'ok':item.estado==='Rechazada'?'e':'w'}">${g(item,'estado')}</span></div>`).join(''):'<p class="empty">Aún no tienes compras solicitadas.</p>'}</div>`;
+},
+sesiones(){
+  const listaSesiones=[...S.sesiones].sort((a,b)=>new Date(a.fecha_hora)-new Date(b.fecha_hora));
+  return`<div class="top"><div><h1>Sesiones de clase</h1><p class="sub">Programa entrenamientos por categoría, fecha, hora, duración y coach encargado.</p></div><button class="btn" onclick="nuevaSesion()">+ Programar sesión</button></div>
+    <div class="card">${listaSesiones.length?listaSesiones.map(item=>`<div class="schedule-row"><div><span class="p ${new Date(item.fecha_hora)>=new Date()?'ok':'e'}">${g(item,'categoria')}</span><b>${fechaSesion(item.fecha_hora)}</b><small>Coach: ${g(item,'coach')||'Sin asignar'} · ${Number(item.duracion_minutos||60)} min${item.descripcion?' · '+g(item,'descripcion'):''}</small></div><div class="schedule-actions"><button class="btn sec" onclick="editarSesion(${item.id})">Editar</button><button class="btn sec" onclick="eliminarSesion(${item.id})">Eliminar</button></div></div>`).join(''):'<p class="empty">Todavía no hay sesiones programadas.</p>'}</div>`;
+},
+cuenta(){
+  return`<section class="account-hero"><div class="account-avatar">${icon('user',26)}</div><div><p class="eyebrow">PERFIL PERSONAL</p><h1>Mi cuenta</h1><p>${rolNombre(S.me.rol)}</p></div></section>
+    <div class="account-grid"><section class="card"><div class="section-heading"><div><p class="eyebrow">INFORMACIÓN</p><h2>Datos de acceso</h2></div></div><form class="account-form" onsubmit="guardarMiCuenta(event)"><label>Nombre de usuario<input name="username" value="${g(S.me,'username')}" autocomplete="username" required minlength="3" maxlength="50"></label><label>Correo electrónico<input name="email" type="email" value="${g(S.me,'email')}" autocomplete="email" required maxlength="100"></label><p class="form-message" data-error role="alert"></p><button class="btn" type="submit">Guardar cambios</button></form></section>
+    <section class="card"><div class="section-heading"><div><p class="eyebrow">SEGURIDAD</p><h2>Contraseña</h2></div>${icon('lock')}</div><p class="account-description">Actualiza tu contraseña cuando lo necesites. No hace falta ingresar la contraseña actual.</p><button class="btn sec" onclick="cambiarMiContrasena()">Cambiar contraseña</button></section>
+    <section class="card account-logout"><div><p class="eyebrow">SESIÓN</p><h2>Cerrar sesión</h2><p class="account-description">Termina el acceso a tu cuenta en este dispositivo.</p></div><button class="btn danger" onclick="salir()">${icon('logout')}Salir de mi cuenta</button></section></div>`;
+},
+accesos(){
+  const filtro=filtros.accesos;
+  const lista=S.usuarios.filter(usuario=>{
+    const vinculados=(usuario.alumno_ids||[]).map(id=>S.al.find(a=>a.id===id)).filter(Boolean);
+    return coincide(filtro.texto,usuario.username,usuario.email,...vinculados.flatMap(a=>[nom(a),a.documento]))
+      &&(!filtro.rol||usuario.rol===filtro.rol)
+      &&(!filtro.estado||(filtro.estado==='activo'?usuario.activo:!usuario.activo));
+  });
+  const roles=[['','Todos'],...Object.entries({administrador:'Administrador',entrenador:'Coach',colaborador:'Colaborador',alumno:'Deportista',acudiente:'Acudiente'})];
+  return`<div class="top"><div><h1>Accesos</h1><p class="sub">Cuentas y fichas vinculadas</p></div><button class="btn" onclick="nuevoAcceso()">+ Crear acceso</button></div>
+    <div class="filter-grid">
+      <label>Buscar<input id="filtro-accesos-texto" type="search" placeholder="Usuario, correo o deportista" value="${esc(filtro.texto)}" oninput="cambiarFiltro('accesos','texto',this.value)"></label>
+      <label>Tipo de acceso<select onchange="cambiarFiltro('accesos','rol',this.value)">${opcionesFiltro(roles,filtro.rol)}</select></label>
+      <label>Estado<select onchange="cambiarFiltro('accesos','estado',this.value)">${opcionesFiltro([['','Todos'],['activo','Activos'],['inactivo','Inactivos']],filtro.estado)}</select></label>
+      <button class="btn sec clear-filter" onclick="limpiarFiltros('accesos')">Limpiar filtros</button>
+    </div>
+    <div class="card"><p class="sub">${lista.length} de ${S.usuarios.length} accesos</p>${lista.length?lista.map(usuario=>{
+      const vinculados=(usuario.alumno_ids||[]).map(id=>S.al.find(a=>a.id===id)).filter(Boolean);
+      return`<div class="r"><div><b>${g(usuario,'username')}</b><small>${g(usuario,'email')} · ${rolNombre(usuario.rol)}${vinculados.length?' · '+vinculados.map(nom).join(', '):''}</small></div>
+        <div><span class="p ${usuario.activo?'ok':'e'}">${usuario.activo?'Activo':'Inactivo'}</span> <button class="btn sec" onclick="editarAcceso(${usuario.id})">Editar acceso</button>${usuario.rol==='entrenador'?` <button class="btn sec" onclick="gestionarDocumentosCoach(${usuario.id})">Subir documentos del coach (${(usuario.documentos_entrenador||[]).length}/4)</button>`:''} <button class="btn sec" onclick="editarContrasena(${usuario.id})">Cambiar contraseña</button>${usuario.id===S.me.id?'':` <button class="btn sec" onclick="eliminarAcceso(${usuario.id})">Eliminar</button>`}</div></div>`;
+    }).join(''):S.usuarios.length?'<p class="empty">No hay accesos que coincidan con los filtros.</p>':'<p class="empty">Todavía no hay cuentas de acceso.</p>'}</div>
+    <p class="sub">Los deportistas ven su ficha. Los acudientes consultan solo los deportistas vinculados. Los coaches pueden revisar asistencia y evaluaciones.</p>`;
+},
+alumno(id){
+  const a=S.al.find(x=>x.id==id);if(!a)return'<p class="empty">No encontré a ese deportista. <a href="#alumnos">Volver a deportistas</a></p>';
+  const e=est(a),pe=puedeEditar(),puedeAsignar=['administrador','colaborador'].includes(S.me.rol),f=g(a,'fecha_nacimiento'),edad=f?Math.floor((Date.now()-new Date(f))/315576e5)+' años · ':'';
+  const membresias=S.su.filter(s=>s.alumno_id==a.id).sort((x,y)=>String(y.fecha_fin).localeCompare(String(x.fecha_fin)));
+  const asi=S.as.filter(x=>x.alumno_id==a.id).sort((p,q)=>String(q.fecha).localeCompare(String(p.fecha))),ev=evs(a.id),medidas=medidasPorAlumno(a.id);
+  return`<a href="#alumnos" style="color:var(--b);font-weight:600;text-decoration:none">Volver a deportistas</a>
+  <div class="top" style="margin-top:10px"><div><h1>${nom(a)}</h1><p class="sub">${g(a,'categoria')} · ${edad}Doc. ${g(a,'documento')}${act(a)?'':' · Inactivo'}</p></div><div>${S.me.rol==='administrador'?`<button class="btn" onclick="cobrar(${a.id})">Cobrar</button>`:''}${puedeAsignar?` <button class="btn" onclick="asignarPlan(${a.id})">Asignar plan</button>`:''}${pe?` <button class="btn sec" onclick="gestionarDocumentosAlumno(${a.id})">Documentación</button> <button class="btn sec" onclick="editarAlumno(${a.id})">Editar datos</button> <button class="btn sec" onclick="estadoAlumno(${a.id},${!act(a)})">${act(a)?'Desactivar':'Activar'}</button>`:''}</div></div>
+  <div class="g"><div class="k"><b>${pctAs(asi)}%</b><span>Asistencia</span></div><div class="k"><span class="p ${e[1]}">${e[0]}</span><br><span>${e[2]}</span></div>${ev.length?`<div class="k hi"><b>${prom(ev[ev.length-1]).toFixed(1)}</b><span>Rendimiento (de 100)</span></div>`:''}</div>
+  ${puedeAsignar?`<div class="card"><h2>Planes asignados</h2>${membresias.length?membresias.map(m=>{const p=plan(m.plan_id);return`<div class="r"><div><b>${p?planTxt(p):'Plan'}</b><small>${g(m,'fecha_inicio')} al ${g(m,'fecha_fin')} · Corte: día ${g(m,'corte_dia')||'sin configurar'} · ${g(m,'estado_pago')}</small></div><div><span class="p ${m.estado==='Activa'?'ok':'e'}">${g(m,'estado')}</span> <b>${$$(m.saldo_pendiente)}</b> <button class="btn sec" onclick="editarCorteSuscripcion(${m.id})">Editar corte</button></div></div>`}).join(''):'<p class="empty">Aún no tiene un plan asignado.</p>'}</div>`:''}
+  <div class="card"><div class="top" style="margin:0"><h2>Rendimiento</h2>${S.ev===null?'':`<button class="btn" onclick="nuevaEval(${a.id})">+ Nueva evaluación</button>`}</div>${rend(a.id)}</div>
+  <div class="card"><div class="top" style="margin:0"><h2>Medidas antropométricas</h2><button class="btn sec" onclick="nuevaMedida(${a.id})">+ Nueva medición</button></div>${medidas.length?medidas.map((medida,indice)=>{
+    const anterior=medidas[indice-1];
+    const cambio=(campo,decimals=1)=>{
+      if(!anterior)return '';
+      const diferencia=Number(medida[campo])-Number(anterior[campo]);
+      return ` · ${diferencia>0?'▲ +':''}${diferencia<0?'▼ ':''}${Math.abs(diferencia).toFixed(decimals)}`;
+    };
+    return`<div class="r"><div><b>${fechaCorta(g(medida,'fecha'))}</b><small>Estatura ${Number(medida.estatura_cm).toFixed(1)} cm${cambio('estatura_cm')} · Peso ${Number(medida.peso_kg).toFixed(1)} kg${cambio('peso_kg')} · Grasa ${Number(medida.masa_grasa_pct).toFixed(1)} %${cambio('masa_grasa_pct')} · IMC ${Number(medida.imc).toFixed(2)}${cambio('imc',2)}</small>${medida.observaciones?`<small>${g(medida,'observaciones')}</small>`:''}</div></div>`;
+  }).join(''):'<p class="empty">Aún no hay mediciones antropométricas.</p>'}</div>
+  <div class="card"><h2>Datos</h2><div class="r"><span>Acudiente</span><span>${g(a,'nombre_acudiente')||'—'}</span></div><div class="r"><span>WhatsApp del acudiente</span><span>${g(a,'telefono_acudiente')||'—'}</span></div><div class="r"><span>Teléfono del deportista</span><span>${g(a,'telefono')||'—'}</span></div><div class="r"><span>Fecha de ingreso</span><span>${g(a,'fecha_ingreso')||'—'}</span></div></div>
+  <div class="card"><h2>Últimas asistencias</h2>${asi.length?asi.slice(0,10).map(x=>`<div class="r"><span>${g(x,'fecha')}</span><span class="p ${x.presente===false?'e':'ok'}">${x.presente===false?'Faltó':'Asistió'}</span></div>`).join(''):'<p class="empty">Aún no hay asistencias registradas.</p>'}</div>`;
+},
+asistencia(){
+  const todasCategorias=cats();
+  const categoriasSeleccionadas=asCs.length?asCs:todasCategorias;
+  const sesionesCategorias=categoriasSeleccionadas.map(categoria=>({
+    categoria,
+    sesiones:S.sesiones.filter(item=>item.categoria===categoria&&String(item.fecha_hora).slice(0,10)===asF),
+  })).filter(item=>item.sesiones.length);
+  for(const item of sesionesCategorias){
+    const seleccion=asSesiones[item.categoria];
+    if(seleccion&&!item.sesiones.some(sesion=>String(sesion.id)===String(seleccion)))asSesiones[item.categoria]='';
+    if(asSesiones[item.categoria]===undefined)asSesiones[item.categoria]=item.sesiones.length===1?String(item.sesiones[0].id):'';
+  }
+  const alumnos=S.al.filter(a=>act(a)&&categoriasSeleccionadas.includes(g(a,'categoria')));
+  const selectoresSesion=sesionesCategorias.map(item=>`<label>Sesión · ${esc(item.categoria)}<select onchange="seleccionarSesionAsistencia(${todasCategorias.indexOf(item.categoria)},this.value)"><option value="">Registro manual por fecha</option>${item.sesiones.map(sesion=>`<option value="${sesion.id}" ${String(sesion.id)===String(asSesiones[item.categoria])?'selected':''}>${new Intl.DateTimeFormat('es-CO',{hour:'numeric',minute:'2-digit'}).format(new Date(sesion.fecha_hora))} · ${g(sesion,'coach')||'Sin coach asignado'}</option>`).join('')}</select></label>`).join('');
+  const sesionesMarcadas=sesionesCategorias.filter(item=>asSesiones[item.categoria]).length;
+  return`<h1>Asistencia</h1><p class="sub">Marca quién vino al entrenamiento</p>
+  <div class="f"><label>Fecha<input type="date" value="${asF}" onchange="cambiarFechaAsistencia(this.value)"></label></div>
+  <fieldset class="link-fieldset"><legend>Categorías</legend><div class="check-list">
+    <label class="check-option"><input type="checkbox" ${asCs.length?'':'checked'} onchange="seleccionarTodasCategoriasAsistencia(this.checked)"><span>Todas las categorías</span></label>
+    ${todasCategorias.map(categoria=>`<label class="check-option"><input type="checkbox" value="${esc(categoria)}" ${asCs.includes(categoria)?'checked':''} onchange="seleccionarCategoriaAsistencia(this.value,this.checked)"><span>${esc(categoria)}</span></label>`).join('')}
+  </div><small>Selecciona una o varias categorías; si eliges “Todas”, se incluyen todas.</small></fieldset>
+  ${selectoresSesion?`<div class="f">${selectoresSesion}</div><p class="sub">${sesionesMarcadas} sesión(es) asociada(s); las categorías restantes se registrarán por fecha.</p>`:''}
+  <div class="card">${alumnos.length?alumnos.map(a=>`<label class="r" style="margin:0"><span>${nom(a)}<small>${g(a,'categoria')}</small></span><input type="checkbox" data-al="${a.id}" ${chk(a.id)} style="width:22px;height:22px"></label>`).join(''):'<p class="empty">No hay deportistas en las categorías seleccionadas.</p>'}</div>
+  ${alumnos.length?'<button class="btn" onclick="guardarAsistencia()">Guardar asistencia</button>':''}`;
+},
+planes(){
+  const administrador=S.me.rol==='administrador';
+  return`<div class="top"><div><h1>Planes</h1><p class="sub">Mensualidades que ofrece la escuela</p></div>${administrador?'<button class="btn" onclick="nuevoPlan()">+ Nuevo plan</button>':''}</div>
+  <div class="card">${S.pl.length?S.pl.map(p=>`<div class="r"><div>${g(p,'nombre')}<small>${g(p,'duracion_dias')||30} días${g(p,'descripcion')?' · '+g(p,'descripcion'):''}</small></div><div><b>${$$(g(p,'precio'))}</b>${administrador?` <button class="btn sec" onclick="editarPlan(${p.id})">Editar</button> <button class="btn sec" onclick="eliminarPlan(${p.id})">Eliminar</button>`:''}</div></div>`).join(''):'<p class="empty">Crea tu primer plan, por ejemplo “Mensual 2 días”.</p>'}</div>`;
+},
+pagos(){
+  const administrador=S.me.rol==='administrador';
+  const filtro=filtros.pagos;
+  const pc=porCobrar().filter(({a})=>coincide(filtro.texto,nom(a),a.documento));
+  const pagosFiltrados=[...S.pa].sort((a,b)=>b.id-a.id).filter(p=>{
+    const alumno=S.al.find(x=>x.id==alDe(p));
+    return coincide(filtro.texto,alumno&&nom(alumno),alumno?.documento,p.metodo_pago,p.referencia,p.monto)
+      &&(!filtro.metodo||p.metodo_pago===filtro.metodo)
+      &&(!filtro.desde||String(p.fecha_pago)>=filtro.desde)
+      &&(!filtro.hasta||String(p.fecha_pago)<=filtro.hasta);
+  });
+  const hayFiltroPagos=Object.values(filtro).some(Boolean);
+  const rec=hayFiltroPagos?pagosFiltrados:pagosFiltrados.slice(0,15);
+  const solicitudes=(S.solicitudes_pago||[]).filter(item=>coincide(
+    filtro.texto,item.alumno,item.usuario,item.plan,item.referencia,item.medio_pago,item.monto,
+  ));
+  return`<div class="top"><div><h1>Pagos</h1><p class="sub">Mensualidades y cobranza</p></div>${administrador?'<button class="btn" onclick="elegirAlumno()">+ Registrar pago</button>':''}</div>
+  <div class="filter-grid payment-filters">
+    <label>Buscar<input id="filtro-pagos-texto" type="search" placeholder="Deportista, documento o referencia" value="${esc(filtro.texto)}" oninput="cambiarFiltro('pagos','texto',this.value)"></label>
+    <label>Método<select onchange="cambiarFiltro('pagos','metodo',this.value)">${opcionesFiltro([['','Todos'],...METODOS.map(m=>[m,m])],filtro.metodo)}</select></label>
+    <label>Desde<input type="date" value="${esc(filtro.desde)}" onchange="cambiarFiltro('pagos','desde',this.value)"></label>
+    <label>Hasta<input type="date" value="${esc(filtro.hasta)}" onchange="cambiarFiltro('pagos','hasta',this.value)"></label>
+    <button class="btn sec clear-filter" onclick="limpiarFiltros('pagos')">Limpiar filtros</button>
+  </div>
+  <p class="filter-help">La búsqueda también revisa cobros pendientes y solicitudes de pago; método y fechas filtran pagos registrados.</p>
+  ${administrador?panelSolicitudesPago(solicitudes):''}
+  <div class="card"><h2>Por cobrar (${pc.length})</h2>${pc.length?pc.map(x=>`<div class="r"><div>${nom(x.a)}<small>${x.e[2]}</small></div><div><span class="p ${x.e[1]}">${x.e[0]}</span>${administrador?` <button class="btn" onclick="cobrar(${x.a.id})">Cobrar</button>`:''} <a class="btn sec" target="_blank" rel="noopener" href="${wa(x.a)}">WhatsApp</a></div></div>`).join(''):'<p class="empty">Nadie tiene pagos pendientes.</p>'}</div>
+  <div class="card"><h2>${hayFiltroPagos?'Pagos encontrados':'Últimos pagos'} (${rec.length})</h2>${rec.length?rec.map(p=>{const a=S.al.find(x=>x.id==alDe(p));return`<div class="r"><div>${a?nom(a):'Deportista'}<small>${g(p,'metodo_pago')} · ${g(p,'fecha_pago')}</small></div><div><b>${$$(monto(p))}</b> <button class="btn sec" onclick="recibo(${p.id})">Recibo</button></div></div>`}).join(''):S.pa.length?'<p class="empty">No hay pagos que coincidan con los filtros.</p>':'<p class="empty">Todavía no hay pagos registrados.</p>'}</div>`;
+},
+'configuracion-pago'(){
+  return`<div class="top"><div><h1>Medios de pago</h1><p class="sub">Pago electrónico y verificación de soportes</p></div></div>
+    <div class="card"><h2>NEQUI o DAVIPLATA</h2><p>El cliente realiza el pago al número:</p><p class="metric-card"><b>3143449998</b></p><p class="sub">Después del pago debe adjuntar el soporte en su cuenta. La administración verifica cada comprobante antes de confirmar el pago.</p></div>`;
+},
+horas(){
+  const administrador=S.me.rol==='administrador';
+  const coachesActivos=(S.usuarios||[]).filter(usuario=>usuario.rol==='entrenador'&&usuario.activo);
+  const resumen=S.resumen_horas||{horas_programadas:0,horas_trabajadas:0,diferencia:0,detalle:[]};
+  const sesionesVigentes=[...(S.sesiones||[])]
+    .filter(sesion=>{
+      const fecha=String(sesion.fecha_hora).slice(0,10);
+      return fecha>=hoy()&&fecha>=desdeHorasCoach&&fecha<=hastaHorasCoach
+        &&(administrador||sesion.coach_id===S.me.id);
+    })
+    .sort((a,b)=>String(a.fecha_hora).localeCompare(String(b.fecha_hora)));
+  const registros=S.horas_trabajadas||[];
+  return`<div class="top"><div><h1>Control de horas de coaches</h1><p class="sub">Las horas programadas se calculan desde las sesiones vigentes; las trabajadas deben registrarse sobre esa misma sesión.</p></div><button class="btn" onclick="formularioHoraTrabajada()">+ Registrar horas trabajadas</button></div>
+    ${administrador?`<div class="card"><h2>Valor hora por coach</h2><p class="sub">Define o actualiza la tarifa que se usa para calcular el valor pagado en el rango del reporte.</p>${coachesActivos.length?coachesActivos.map(coach=>`<div class="r"><div><b>${g(coach,'username')}</b><small>Valor actual: ${$$(Number(coach.valor_hora||0))} por hora</small></div><button class="btn sec" onclick="editarValorHoraCoach(${coach.id})">Editar valor hora</button></div>`).join(''):'<p class="empty">No hay coaches activos.</p>'}</div>`:''}
+    <div class="card"><h2>Sesiones vigentes · ${sesionesVigentes.length}</h2><p class="sub">Asigna el coach y la duración editando cada sesión; estos datos alimentan automáticamente las horas programadas.</p>${sesionesVigentes.length?sesionesVigentes.map(sesion=>`<div class="r"><div><b>${g(sesion,'categoria')} · ${fechaSesion(sesion.fecha_hora)}</b><small>${g(sesion,'coach')||'Sin coach asignado'} · ${Number(sesion.duracion_minutos||60)} minutos programados</small></div>${administrador?`<button class="btn sec" onclick="editarSesion(${sesion.id})">${sesion.coach_id?'Editar sesión':'Asignar coach'}</button>`:''}</div>`).join(''):'<p class="empty">No hay sesiones vigentes en este rango. Programa sesiones para calcular las horas previstas.</p>'}</div>
+    <div class="card"><h2>Comparativo de horas</h2><div class="f"><label>Desde<input type="date" value="${esc(desdeHorasCoach)}" onchange="cambiarRangoHorasCoach('desde',this.value)"></label><label>Hasta<input type="date" value="${esc(hastaHorasCoach)}" onchange="cambiarRangoHorasCoach('hasta',this.value)"></label></div>
+      <div class="metrics-grid"><div class="metric-card"><span>Horas programadas</span><b>${Number(resumen.horas_programadas||0).toFixed(2)}</b></div><div class="metric-card"><span>Horas trabajadas</span><b>${Number(resumen.horas_trabajadas||0).toFixed(2)}</b></div><div class="metric-card featured"><span>Diferencia (trabajadas − programadas)</span><b>${Number(resumen.diferencia||0).toFixed(2)}</b></div><div class="metric-card"><span>Valor a pagar</span><b>${$$(Number(resumen.valor_pagado||0))}</b></div></div>
+      ${resumen.detalle?.length?`<div class="hours-table"><div class="hours-table-head"><b>Coach</b><b>Categoría</b><b>Programadas</b><b>Trabajadas</b><b>Valor/hora</b><b>Valor pagado</b><b>Diferencia</b></div>${resumen.detalle.map(item=>`<div class="hours-table-row"><span>${g(item,'coach')}</span><span>${g(item,'categoria')}</span><span>${Number(item.sesiones_programadas||0)} sesiones · ${Number(item.horas_programadas).toFixed(2)} h</span><span>${Number(item.horas_trabajadas).toFixed(2)} h</span><span>${$$(Number(item.valor_hora||0))}</span><b>${$$(Number(item.valor_pagado||0))}</b><span class="p ${item.diferencia<0?'w':'ok'}">${Number(item.diferencia).toFixed(2)} h</span></div>`).join('')}</div>`:'<p class="empty">No hay sesiones asignadas ni reportes en este rango.</p>'}
+    </div>
+    <div class="card"><h2>Registro de trabajo (${registros.length})</h2>${registros.length?registros.map(item=>`<div class="r"><div><b>${g(item,'coach')} · ${g(item,'categoria')}</b><small>${fechaCorta(g(item,'fecha'))} · ${g(item,'hora_inicio').slice(0,5)}–${g(item,'hora_fin').slice(0,5)} · ${Number(item.horas).toFixed(2)} h</small><small>Registró: ${g(item,'registrado_por')}${item.observacion?' · '+g(item,'observacion'):''}</small></div><button class="btn sec" onclick="editarHorasTrabajadas(${item.id})">Editar</button></div>`).join(''):'<p class="empty">No hay horas registradas en este rango.</p>'}</div>`;
+},
+finanzas(){
+  const resumen=S.resumen_financiero||{ingresos:0,gastos:0,resultado_neto:0,por_categoria:[]};
+  const movimientos=S.movimientos_financieros||[];
+  return`<div class="top"><div><h1>Ingresos y gastos</h1><p class="sub">Clasificación práctica · NIIF Grupo 3</p></div><button class="btn" onclick="nuevoMovimiento()">+ Registrar movimiento</button></div>
+    <div class="metrics-grid"><div class="metric-card"><span>Ingresos</span><b>${$$(resumen.ingresos)}</b></div><div class="metric-card"><span>Gastos</span><b>${$$(resumen.gastos)}</b></div><div class="metric-card featured"><span>Resultado neto</span><b>${$$(resumen.resultado_neto)}</b></div></div>
+    <div class="card"><h2>Totales por clasificación</h2>${resumen.por_categoria.length?resumen.por_categoria.map(item=>`<div class="r"><div><b>${g(item,'categoria')}</b><small>${g(item,'tipo')}</small></div><b>${$$(item.total)}</b></div>`).join(''):'<p class="empty">Los ingresos de pagos aparecerán automáticamente y puedes registrar aquí los demás ingresos y gastos.</p>'}</div>
+    <div class="card"><h2>Movimientos</h2>${movimientos.length?movimientos.map(item=>`<div class="r"><div><b>${g(item,'tipo')} · ${$$(item.monto)}</b><small>${g(item,'fecha')} · ${g(item,'categoria')} · ${g(item,'concepto')}</small>${item.referencia?`<small>Referencia: ${g(item,'referencia')}</small>`:''}</div>${!item.pago_id&&!item.solicitud_kit_id?`<button class="btn sec" onclick="eliminarMovimiento(${item.id})">Eliminar</button>`:'<span class="p ok">Automático</span>'}</div>`).join(''):'<p class="empty">Aún no hay movimientos.</p>'}</div>`;
+},
+reportes(){
+  const ms=[...Array(6)].map((_,i)=>{const d=new Date();d.setMonth(d.getMonth()-5+i,1);return d.toISOString().slice(0,7)});
+  const tot=ms.map(m=>S.pa.filter(p=>mes(p)==m).reduce((s,p)=>s+monto(p),0)),mx=Math.max(...tot,1);
+  const deportistas=S.al;
+  return`<div class="top"><div><h1>Reportes</h1><p class="sub">Informes consolidados e individuales de deportistas</p></div><button class="btn" onclick="descargarReporte()">Descargar consolidado</button></div>
+  <div class="card"><h2>Reporte individual</h2>${deportistas.length?`<label>Deportista<select id="reporte-individual">${deportistas.map(item=>`<option value="${item.id}">${nom(item)} · ${g(item,'documento')}</option>`).join('')}</select></label><button class="btn" onclick="descargarReporte(document.querySelector('#reporte-individual').value)">Descargar reporte individual</button>`:'<p class="empty">No hay deportistas activos.</p>'}</div>
+  <div class="card"><h2>Ingresos de los últimos 6 meses</h2>${ms.map((m,i)=>bar(m,100*tot[i]/mx,$$(tot[i]))).join('')}</div>
+  ${S.me.rol==='administrador'&&S.resumen_financiero?`<div class="card"><h2>Resultado financiero · NIIF Grupo 3</h2><div class="r"><span>Ingresos</span><b>${$$(S.resumen_financiero.ingresos)}</b></div><div class="r"><span>Gastos</span><b>${$$(S.resumen_financiero.gastos)}</b></div><div class="r"><span>Resultado neto</span><b>${$$(S.resumen_financiero.resultado_neto)}</b></div></div>`:''}
+  <div class="card"><h2>Asistencia por categoría</h2>${cats().map(c=>{const ids=S.al.filter(a=>g(a,'categoria')==c).map(a=>a.id),v=pctAs(S.as.filter(x=>ids.includes(x.alumno_id)));return bar(c,v,v+'%')}).join('')}</div>`;
+}};
+
+function render(){
+  const logoutMovil=$('#mobile-logout');
+  if(logoutMovil)logoutMovil.hidden=!S.me.rol||S.demo;
+  const cuentaMovil=$('#mobile-account');
+  if(cuentaMovil){
+    cuentaMovil.hidden=!S.me.rol||S.demo;
+    cuentaMovil.classList.toggle('on',location.hash==='#cuenta');
+  }
+  if(!S.me.rol&&!S.demo){
+    $('#side').innerHTML='<div class="logo">FVC<b>.</b><small>Volleyball Club Noeud Sportif</small></div>';
+    $('#bn').innerHTML='';
+    $('#v').innerHTML='<p class="empty">Cargando tu espacio…</p>';
+    return;
+  }
+  const rol=S.me.rol;
+  if(['alumno','acudiente'].includes(rol)){
+    const esCuenta=location.hash==='#cuenta';
+    const [vista,deportistaId]=location.hash.slice(1).split('/');
+    const esKits=vista==='kits';
+    const seccion=vista==='cobros'
+      ?'cobros'
+      :['sesiones','asistencia'].includes(vista)
+        ?'sesiones'
+        :'rendimiento';
+    const nav=[
+      ['rendimiento','chart','Rendimiento'],
+      ['cobros','wallet','Cobros'],
+      ['sesiones','calendar','Sesiones y asistencia'],
+      NAV_KITS,
+      NAV_CUENTA,
+    ];
+    const url=n=>n[0]==='cuenta'?'#cuenta':`#${n[0]}${deportistaId?'/'+encodeURIComponent(deportistaId):''}`;
+    const activa=n=>n[0]===(esCuenta?'cuenta':esKits?'kits':seccion);
+    const enlaces=nav.map(n=>`<a data-p="${n[0]}" href="${url(n)}" class="${activa(n)?'on':''}">${icon(n[1])}<span class="nav-label">${n[2]}</span></a>`).join('');
+    $('#side').innerHTML=`<div class="logo">FVC<b>.</b><small>Mi espacio</small></div>${enlaces}<div class="side-user">${g(S.me,'username')}<br>${rolNombre(S.me.rol)}</div><a class="out" onclick="salir()">Cerrar sesión</a>`;
+    $('#bn').innerHTML=nav.map(n=>`<a href="${url(n)}" class="${activa(n)?'on':''}">${icon(n[1])}<span>${n[2]}</span></a>`).join('');
+    $('#v').innerHTML=(S.error?`<div class="card" role="alert">${esc(S.error)}</div>`:'')+(esCuenta?P.cuenta():esKits?P.kits():P.portal(deportistaId,seccion));
+    return;
+  }
+
+  const [requested,arg]=(location.hash.slice(1)||'inicio').split('/');
+  const items=rol==='administrador'
+    ? [...NAV,NAV_SESIONES,NAV_HORAS,NAV_KITS,NAV_FINANZAS,NAV_ACCESOS,NAV_PAGO_MANUAL]
+    : rol==='entrenador'
+      ? [...NAV.filter(item=>['inicio','alumnos','asistencia'].includes(item[0])),NAV_SESIONES,NAV_HORAS]
+        : [...NAV];
+  items.push(NAV_CUENTA);
+  const p0=rol!=='administrador'&&requested==='accesos'
+    ? 'inicio'
+      : rol==='entrenador'&&!['inicio','alumnos','alumno','asistencia','sesiones','horas','cuenta'].includes(requested)
+    ? 'inicio'
+    : !['administrador','entrenador'].includes(rol)&&requested==='horas'
+      ? 'inicio'
+    : requested;
+  const p=p0==='alumno'?'alumnos':p0;
+  const pendientes=rol==='administrador'?(S.solicitudes_pago||[]).length:0;
+  const badge=n=>n[0]==='pagos'&&pendientes?`<span class="nav-count" aria-label="${pendientes} pagos pendientes de revisión">${pendientes}</span>`:'';
+  const nav=items.map(n=>`<a data-p="${n[0]}" href="#${n[0]}" class="${n[0]===p?'on':''}">${icon(n[1])}<span class="nav-label">${n[2]}</span>${badge(n)}</a>`).join('');
+  const error=S.error?`<div class="card" role="alert">${esc(S.error)}</div>`:'';
+  $('#side').innerHTML=`<div class="logo">FVC<b>.</b><small>Volleyball Club Noeud Sportif</small></div>${nav}<div class="side-user">${g(S.me,'username')}<br>${rolNombre(S.me.rol)}</div><a class="out" onclick="salir()">Cerrar sesión</a>`;
+  $('#bn').innerHTML=items.map(n=>`<a href="#${n[0]}" class="${n[0]===p?'on':''}">${icon(n[1])}<span>${n[2]}</span>${badge(n)}</a>`).join('');
+  $('#v').innerHTML=(S.demo?'<div class="card" style="color:var(--w)">Modo demostración: no se pudo leer la API, así que estos datos son de ejemplo y no se guardan.</div>':'')+error+(P[p0]||P.inicio)(arg);
+}
+addEventListener('hashchange',()=>{
+  render();
+  const pagina=location.hash.slice(1).split('/')[0];
+  if(S.me.rol==='administrador'&&['pagos','configuracion-pago'].includes(pagina)){
+    void actualizarSolicitudesPago();
+  }
+});
+Object.assign(window,{
+  cobrar,
+  editarAlumno,
+  editarPlan,
+  elegirAlumno,
+  eliminarPlan,
+  estadoAlumno,
+  guardarAsistencia,
+  nuevaEval,
+  nuevoAlumno,
+  asignarPlan,
+  nuevoAcceso,
+  nuevoPlan,
+  recibo,
+  render,
+  eliminarAcceso,
+  gestionarDocumentosCoach,
+  gestionarDocumentosAlumno,
+  eliminarDocumentoAlumno,
+  abrirArchivoProtegido,
+  editarAcceso,
+  editarContrasena,
+  cambiarMiContrasena,
+  guardarMiCuenta,
+  pagarObligacion,
+  editarCorteSuscripcion,
+  editarValorHoraCoach,
+  verComprobantePago,
+  aprobarSolicitudPago,
+  rechazarSolicitudPago,
+  actualizarSolicitudesPago,
+  cambiarMesCalendario,
+  mesActualCalendario,
+  cambiarFiltro,
+  limpiarFiltros,
+  toggleAsistenciaPortal,
+  seleccionarEvaluacion,
+  verComprobantePropio,
+  verReciboPortal,
+  actualizarPagosPortal,
+  seleccionarCategoriaAsistencia,
+  seleccionarTodasCategoriasAsistencia,
+  seleccionarSesionAsistencia,
+  cambiarFechaAsistencia,
+  nuevaSesion,
+  editarSesion,
+  eliminarSesion,
+  descargarPlantillaDeportistas,
+  importarDeportistas,
+  seleccionarDeportista,
+  solicitarKit,
+  editarPrecioKit,
+  revisarSolicitudKit,
+  nuevoMovimiento,
+  eliminarMovimiento,
+  formularioHorarioCoach,
+  editarHorarioCoach,
+  eliminarHorarioCoach,
+  formularioHoraTrabajada,
+  editarHorasTrabajadas,
+  cambiarRangoHorasCoach,
+  descargarReporte,
+  salir,
+});
+Object.defineProperties(window,{
+  asC:{configurable:true,get:()=>asCs.length===1?asCs[0]:'',set:value=>{asCs=value?[String(value)]:[]}},
+  asF:{configurable:true,get:()=>asF,set:value=>{asF=value}},
+});
+render();
+load().then(render);

@@ -1,3 +1,6 @@
+from routers import alumnos as alumnos_router
+
+
 def test_crear_alumno(client, auth_headers):
     response = client.post(
         "/alumnos/",
@@ -5,7 +8,8 @@ def test_crear_alumno(client, auth_headers):
             "documento": "87654321",
             "nombre_completo": "Ana Gómez",
             "telefono": "3109876543",
-            "categoria": "Mayores"
+            "sexo": "Femenino",
+            "fecha_nacimiento": "2014-05-12",
         },
         headers=auth_headers,
     )
@@ -13,6 +17,8 @@ def test_crear_alumno(client, auth_headers):
     data = response.json()
     assert data["documento"] == "87654321"
     assert data["nombre_completo"] == "Ana Gómez"
+    assert data["sexo"] == "Femenino"
+    assert data["categoria"] == "Infantil - Femenino"
     assert "id" in data
 
 
@@ -32,6 +38,160 @@ def test_eliminar_alumno(client, auth_headers):
 
     assert delete_response.status_code == 204
     assert client.get("/alumnos/", headers=auth_headers).json() == []
+
+
+def test_subir_y_eliminar_avatar_alumno(client, auth_headers):
+    alumno = client.post(
+        "/alumnos/",
+        json={
+            "documento": "12345682",
+            "nombre_completo": "Avatar Prueba",
+            "sexo": "Masculino",
+            "fecha_nacimiento": "2012-04-10",
+        },
+        headers=auth_headers,
+    ).json()
+
+    png = b"\x89PNG\r\n\x1a\n" + b"contenido-simulado"
+    subida = client.post(
+        f"/alumnos/{alumno['id']}/avatar",
+        files={"archivo": ("avatar.png", png, "image/png")},
+        headers=auth_headers,
+    )
+    assert subida.status_code == 200
+    avatar_url = subida.json()["avatar_url"]
+    assert avatar_url == f"/alumnos/{alumno['id']}/avatar"
+    assert client.get(avatar_url).status_code == 401
+    avatar = client.get(avatar_url, headers=auth_headers)
+    assert avatar.status_code == 200
+    assert avatar.content == png
+    assert avatar.headers["cache-control"] == "private, no-store"
+    assert client.get(
+        f"/static/avatars/{alumno['id']}-foto.png"
+    ).status_code == 404
+
+    eliminada = client.delete(
+        f"/alumnos/{alumno['id']}/avatar",
+        headers=auth_headers,
+    )
+    assert eliminada.status_code == 200
+    assert eliminada.json()["avatar_url"] is None
+    assert client.get(avatar_url, headers=auth_headers).status_code == 404
+
+
+def test_avatar_se_guarda_en_supabase_cuando_se_configura(client, auth_headers, monkeypatch):
+    alumno = client.post(
+        "/alumnos/",
+        json={"documento": "12345689", "nombre_completo": "Avatar Supabase"},
+        headers=auth_headers,
+    ).json()
+    url_publica = "https://proyecto.supabase.co/storage/v1/object/public/avatars/avatar.png"
+    monkeypatch.setenv("AVATAR_STORAGE_BACKEND", "supabase")
+    monkeypatch.setattr(
+        alumnos_router,
+        "subir_avatar_supabase",
+        lambda ruta, contenido, tipo: url_publica,
+    )
+
+    png = b"\x89PNG\r\n\x1a\ncontenido-simulado"
+    respuesta = client.post(
+        f"/alumnos/{alumno['id']}/avatar",
+        files={"archivo": ("avatar.png", png, "image/png")},
+        headers=auth_headers,
+    )
+
+    assert respuesta.status_code == 200
+    assert respuesta.json()["avatar_url"] == f"/alumnos/{alumno['id']}/avatar"
+
+
+def test_rechaza_avatar_no_imagen(client, auth_headers):
+    alumno = client.post(
+        "/alumnos/",
+        json={"documento": "12345683", "nombre_completo": "Avatar Inválido"},
+        headers=auth_headers,
+    ).json()
+    respuesta = client.post(
+        f"/alumnos/{alumno['id']}/avatar",
+        files={"archivo": ("avatar.txt", b"texto plano", "text/plain")},
+        headers=auth_headers,
+    )
+    assert respuesta.status_code == 415
+
+
+def test_admin_carga_consulta_y_elimina_documentos_de_alumno(client, auth_headers):
+    alumno = client.post(
+        "/alumnos/",
+        json={"documento": "12345684", "nombre_completo": "Documentos Prueba"},
+        headers=auth_headers,
+    ).json()
+    archivo = ("%PDF-1.7 certificado", "certificado.pdf", "application/pdf")
+    subida = client.post(
+        f"/alumnos/{alumno['id']}/documentos",
+        data={"tipo": "Certificado médico"},
+        files={"archivo": (archivo[1], archivo[0].encode(), archivo[2])},
+        headers=auth_headers,
+    )
+
+    assert subida.status_code == 201
+    documento = subida.json()
+    assert documento["tipo"] == "Certificado médico"
+    assert documento["nombre_archivo"] == "certificado.pdf"
+
+    reemplazo = client.post(
+        f"/alumnos/{alumno['id']}/documentos",
+        data={"tipo": "Certificado médico"},
+        files={"archivo": ("certificado-actualizado.pdf", b"%PDF-1.7 actualizado", "application/pdf")},
+        headers=auth_headers,
+    )
+    assert reemplazo.status_code == 201
+    assert reemplazo.json()["id"] == documento["id"]
+    assert reemplazo.json()["nombre_archivo"] == "certificado-actualizado.pdf"
+
+    listado = client.get(f"/alumnos/{alumno['id']}/documentos", headers=auth_headers)
+    assert [item["id"] for item in listado.json()] == [documento["id"]]
+    descargado = client.get(
+        f"/alumnos/{alumno['id']}/documentos/{documento['id']}",
+        headers=auth_headers,
+    )
+    assert descargado.status_code == 200
+    assert descargado.content == b"%PDF-1.7 actualizado"
+
+    eliminado = client.delete(
+        f"/alumnos/{alumno['id']}/documentos/{documento['id']}",
+        headers=auth_headers,
+    )
+    assert eliminado.status_code == 204
+    assert client.get(f"/alumnos/{alumno['id']}/documentos", headers=auth_headers).json() == []
+
+
+def test_rechaza_documento_de_alumno_que_no_es_pdf_o_imagen(client, auth_headers):
+    alumno = client.post(
+        "/alumnos/",
+        json={"documento": "12345685", "nombre_completo": "Documento Inválido"},
+        headers=auth_headers,
+    ).json()
+    respuesta = client.post(
+        f"/alumnos/{alumno['id']}/documentos",
+        data={"tipo": "Documento de identidad"},
+        files={"archivo": ("archivo.txt", b"texto plano", "text/plain")},
+        headers=auth_headers,
+    )
+    assert respuesta.status_code == 415
+
+
+def test_rechaza_tipo_de_documento_de_alumno_no_seleccionable(client, auth_headers):
+    alumno = client.post(
+        "/alumnos/",
+        json={"documento": "12345686", "nombre_completo": "Tipo Inválido"},
+        headers=auth_headers,
+    ).json()
+    respuesta = client.post(
+        f"/alumnos/{alumno['id']}/documentos",
+        data={"tipo": "Documento inventado"},
+        files={"archivo": ("documento.pdf", b"%PDF-1.7 documento", "application/pdf")},
+        headers=auth_headers,
+    )
+    assert respuesta.status_code == 422
 
 
 def test_editar_alumno(client, auth_headers):

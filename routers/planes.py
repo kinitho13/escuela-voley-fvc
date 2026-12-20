@@ -5,20 +5,20 @@ from pydantic import BaseModel, ConfigDict, Field, condecimal
 from sqlalchemy.orm import Session
 
 from database import get_db
-from routers.auth import exigir_rol, get_current_user
+from routers.auth import exigir_rol, exigir_roles
 import models
 
 router = APIRouter(
     prefix="/planes",
     tags=["Planes"],
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(exigir_roles("administrador", "colaborador"))],
 )
 
 
 class PlanCreate(BaseModel):
     nombre: str = Field(..., max_length=100)
-    precio: condecimal(max_digits=10, decimal_places=2)  # type: ignore
-    duracion_dias: int
+    precio: condecimal(max_digits=10, decimal_places=2, ge=0)  # type: ignore
+    duracion_dias: int = Field(..., gt=0)
     descripcion: Optional[str] = Field(None, max_length=255)
 
 
@@ -46,6 +46,23 @@ def crear_plan(plan: PlanCreate, db: Session = Depends(get_db)):
 @router.get("/", response_model=List[PlanResponse])
 def listar_planes(db: Session = Depends(get_db)):
     return db.query(models.PlanModel).all()
+
+
+@router.put(
+    "/{plan_id}",
+    response_model=PlanResponse,
+    dependencies=[Depends(exigir_rol("administrador"))],
+)
+def actualizar_plan(plan_id: int, datos: PlanCreate, db: Session = Depends(get_db)):
+    plan = db.query(models.PlanModel).filter(models.PlanModel.id == plan_id).first()
+    if not plan:
+        raise HTTPException(status_code=404, detail="El plan no existe.")
+
+    for campo, valor in datos.model_dump().items():
+        setattr(plan, campo, valor)
+    db.commit()
+    db.refresh(plan)
+    return plan
 
 
 @router.delete(

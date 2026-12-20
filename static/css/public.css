@@ -1,0 +1,23 @@
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+.login-page{display:flex;align-items:center;justify-content:center;padding:1rem}
+.login-page .login-card{width:min(100%,460px);padding:1.5rem;border-radius:1rem}
+.login-card form{display:grid;gap:1rem}
+.login-card label{display:block;font-size:.9rem;font-weight:600}
+.login-card input{display:block;width:100%;margin-top:.25rem;padding:.75rem 1rem;border:1px solid #cbd6df;border-radius:.75rem;font:inherit}
+.login-card button{width:100%;padding:.75rem 1rem;border-radius:.75rem;font:inherit;font-weight:600;cursor:pointer}
+.login-card .hidden{display:none!important}
+.login-card #mensaje.hidden{display:none!important}
+.inscription-page{min-height:100vh;background:#f1f5f9;color:#1e293b;padding:1rem}
+.inscription-main{width:min(100%,42rem);margin:0 auto;padding:1rem 0 2rem}
+.inscription-card{padding:1.5rem;border-radius:1rem;background:#fff;box-shadow:0 12px 32px #0f172a18}
+.inscription-card h1{text-align:center;font-size:1.5rem}
+.inscription-card img{display:block;width:5rem;height:5rem;object-fit:cover;margin:0 auto 1rem;border-radius:1rem}
+.registration-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin-top:1.5rem}
+.registration-form label:first-child{grid-column:1/-1}
+.inscription-card label{display:block;font-size:.9rem;font-weight:600}
+.inscription-card input,.inscription-card select{display:block;width:100%;margin-top:.25rem;padding:.75rem 1rem;border:1px solid #cbd5e1;border-radius:.75rem;background:#fff;font:inherit}
+.inscription-card button{grid-column:1/-1;padding:.8rem 1rem;border:0;border-radius:.75rem;background:#075985;color:#fff;font:inherit;font-weight:700;cursor:pointer}
+.inscription-card button:disabled{opacity:.6;cursor:wait}
+#mensaje.hidden{display:none!important}
+@media(max-width:600px){.registration-form{grid-template-columns:1fr}.inscription-card{padding:1.25rem}}

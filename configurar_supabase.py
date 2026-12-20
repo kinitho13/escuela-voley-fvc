@@ -2,7 +2,7 @@ from getpass import getpass
 import os
 from pathlib import Path
 
-from dotenv import set_key
+from dotenv import set_key, unset_key
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 from sqlalchemy.exc import SQLAlchemyError
@@ -22,6 +22,7 @@ def guardar_configuracion(env_file, host, user, port, password):
     }
     for key, value in config.items():
         set_key(str(env_file), key, value, quote_mode="always")
+    unset_key(str(env_file), "DATABASE_URL")
     os.chmod(env_file, 0o600)
 
 

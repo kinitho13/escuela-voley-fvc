@@ -23,7 +23,11 @@ TABLAS_RESPALDO = (
     models.PlanModel,
     models.SuscripcionModel,
     models.PagoModel,
+    models.ConfiguracionPagoModel,
+    models.SolicitudPagoModel,
+    models.TransaccionWompiModel,
     models.AsistenciaModel,
+    models.UsuarioAlumnoModel,
 )
 
 
@@ -45,12 +49,18 @@ def _serializar_registro(registro, excluir=()):
 def descargar_respaldo(db: Session = Depends(get_db)):
     datos = {
         "generado": datetime.now().astimezone().isoformat(),
-        "formato": "Respaldo JSON de datos operativos; no incluye hashes de contraseñas.",
+        "formato": "Respaldo JSON de datos operativos; no incluye hashes de contraseñas ni archivos de comprobantes.",
         "tablas": {
             tabla.__tablename__: [
                 _serializar_registro(
                     registro,
-                    excluir=("hashed_password",) if tabla is models.UsuarioModel else (),
+                    excluir=(
+                        ("hashed_password",)
+                        if tabla is models.UsuarioModel
+                        else ("comprobante",)
+                        if tabla is models.SolicitudPagoModel
+                        else ()
+                    ),
                 )
                 for registro in db.query(tabla).order_by(tabla.id).all()
             ]

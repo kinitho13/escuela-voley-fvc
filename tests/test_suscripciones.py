@@ -29,7 +29,7 @@ def test_estado_de_vigencia_y_edicion_de_membresia(client, auth_headers):
     ).json()
     assert suscripcion["estado"] == "Vencida"
     assert suscripcion["estado_pago"] == "Pendiente de pago"
-    assert suscripcion["saldo_pendiente"] == "50000.00"
+    assert suscripcion["saldo_pendiente"] == "60000.00"
 
     listado = client.get("/suscripciones/", headers=auth_headers)
     assert listado.status_code == 200
@@ -47,6 +47,150 @@ def test_estado_de_vigencia_y_edicion_de_membresia(client, auth_headers):
     )
     assert response.status_code == 200
     assert response.json()["estado"] == "Activa"
+
+
+def test_suscripcion_valida_corte_de_pago_1_o_15(client, auth_headers):
+    alumno = client.post(
+        "/alumnos/",
+        json={
+            "documento": "44445558",
+            "nombre_completo": "Alumno corte",
+            "categoria": "Juvenil",
+        },
+        headers=auth_headers,
+    ).json()
+    plan = client.post(
+        "/planes/",
+        json={"nombre": "Plan corte", "precio": 50000, "duracion_dias": 30},
+        headers=auth_headers,
+    ).json()
+    fecha_inicio = date.today()
+    fecha_corte = date(fecha_inicio.year, fecha_inicio.month, 1)
+    if fecha_corte <= fecha_inicio:
+        if fecha_inicio.month == 12:
+            fecha_corte = date(fecha_inicio.year + 1, 1, 1)
+        else:
+            fecha_corte = date(fecha_inicio.year, fecha_inicio.month + 1, 1)
+
+    corte_valido = client.post(
+        "/suscripciones/",
+        json={
+            "alumno_id": alumno["id"],
+            "plan_id": plan["id"],
+            "fecha_inicio": fecha_inicio.isoformat(),
+            "fecha_fin": fecha_corte.isoformat(),
+            "corte_dia": 1,
+        },
+        headers=auth_headers,
+    )
+    assert corte_valido.status_code == 201
+    assert corte_valido.json()["corte_dia"] == 1
+
+    fecha_corte_15 = date(fecha_inicio.year, fecha_inicio.month, 15)
+    if fecha_corte_15 <= fecha_inicio:
+        if fecha_inicio.month == 12:
+            fecha_corte_15 = date(fecha_inicio.year + 1, 1, 15)
+        else:
+            fecha_corte_15 = date(fecha_inicio.year, fecha_inicio.month + 1, 15)
+    corte_15_valido = client.post(
+        "/suscripciones/",
+        json={
+            "alumno_id": alumno["id"],
+            "plan_id": plan["id"],
+            "fecha_inicio": fecha_inicio.isoformat(),
+            "fecha_fin": fecha_corte_15.isoformat(),
+            "corte_dia": 15,
+        },
+        headers=auth_headers,
+    )
+    assert corte_15_valido.status_code == 201
+    assert corte_15_valido.json()["corte_dia"] == 15
+
+    corte_invalido = client.post(
+        "/suscripciones/",
+        json={
+            "alumno_id": alumno["id"],
+            "plan_id": plan["id"],
+            "fecha_inicio": fecha_inicio.isoformat(),
+            "fecha_fin": fecha_corte.isoformat(),
+            "corte_dia": 15,
+        },
+        headers=auth_headers,
+    )
+    assert corte_invalido.status_code == 422
+
+
+def test_editar_corte_y_vencimiento_conserva_pagos_del_periodo(
+    client, auth_headers
+):
+    alumno = client.post(
+        "/alumnos/",
+        json={
+            "documento": "44445559",
+            "nombre_completo": "Alumno edición de corte",
+            "categoria": "Juvenil",
+        },
+        headers=auth_headers,
+    ).json()
+    plan = client.post(
+        "/planes/",
+        json={"nombre": "Plan editable", "precio": 50000, "duracion_dias": 30},
+        headers=auth_headers,
+    ).json()
+    inicio = date.today()
+
+    def siguiente_corte(dia):
+        candidato = date(inicio.year, inicio.month, dia)
+        if candidato < inicio:
+            if inicio.month == 12:
+                candidato = date(inicio.year + 1, 1, dia)
+            else:
+                candidato = date(inicio.year, inicio.month + 1, dia)
+        return candidato
+
+    corte_inicial = 1
+    fin_inicial = siguiente_corte(corte_inicial)
+    suscripcion = client.post(
+        "/suscripciones/",
+        json={
+            "alumno_id": alumno["id"],
+            "plan_id": plan["id"],
+            "fecha_inicio": inicio.isoformat(),
+            "fecha_fin": fin_inicial.isoformat(),
+            "corte_dia": corte_inicial,
+        },
+        headers=auth_headers,
+    ).json()
+    pago = client.post(
+        "/pagos/",
+        json={
+            "suscripcion_id": suscripcion["id"],
+            "monto": 50000,
+            "fecha_pago": inicio.isoformat(),
+            "metodo_pago": "NEQUI",
+        },
+        headers=auth_headers,
+    )
+    assert pago.status_code == 201
+
+    nuevo_corte = 15 if corte_inicial == 1 else 1
+    nuevo_fin = siguiente_corte(nuevo_corte)
+    actualizado = client.put(
+        f"/suscripciones/{suscripcion['id']}",
+        json={
+            "alumno_id": alumno["id"],
+            "plan_id": plan["id"],
+            "fecha_inicio": inicio.isoformat(),
+            "fecha_fin": nuevo_fin.isoformat(),
+            "corte_dia": nuevo_corte,
+        },
+        headers=auth_headers,
+    )
+    assert actualizado.status_code == 200
+    assert actualizado.json()["corte_dia"] == nuevo_corte
+    assert actualizado.json()["fecha_fin"] == nuevo_fin.isoformat()
+    assert actualizado.json()["estado_pago"] == "Pagada"
+    assert actualizado.json()["saldo_pendiente"] == "0.00"
 
 
 def test_renovar_membresia_extiende_periodo_y_reinicia_saldo(client, auth_headers):
@@ -85,3 +229,241 @@ def test_renovar_membresia_extiende_periodo_y_reinicia_saldo(client, auth_header
     assert renovada.json()["fecha_inicio"] == date.today().isoformat()
     assert renovada.json()["estado"] == "Activa"
     assert renovada.json()["estado_pago"] == "Pendiente de pago"
+
+
+def test_editar_plan_conserva_precio_acordado_y_aplica_nuevo_precio_al_renovar(client, auth_headers):
+    alumno = client.post(
+        "/alumnos/",
+        json={
+            "documento": "44445557",
+            "nombre_completo": "Deportista con precio acordado",
+            "categoria": "Juvenil",
+        },
+        headers=auth_headers,
+    ).json()
+    plan = client.post(
+        "/planes/",
+        json={"nombre": "Plan inicial", "precio": 50000, "duracion_dias": 30},
+        headers=auth_headers,
+    ).json()
+    suscripcion_actual = client.post(
+        "/suscripciones/",
+        json={
+            "alumno_id": alumno["id"],
+            "plan_id": plan["id"],
+            "fecha_inicio": date.today().isoformat(),
+            "fecha_fin": (date.today() + timedelta(days=30)).isoformat(),
+        },
+        headers=auth_headers,
+    ).json()
+    suscripcion_vencida = client.post(
+        "/suscripciones/",
+        json={
+            "alumno_id": alumno["id"],
+            "plan_id": plan["id"],
+            "fecha_inicio": (date.today() - timedelta(days=31)).isoformat(),
+            "fecha_fin": (date.today() - timedelta(days=1)).isoformat(),
+        },
+        headers=auth_headers,
+    ).json()
+
+    actualizado = client.put(
+        f"/planes/{plan['id']}",
+        json={
+            "nombre": "Plan actualizado",
+            "descripcion": "Nueva descripción",
+            "precio": 75000,
+            "duracion_dias": 45,
+        },
+        headers=auth_headers,
+    )
+    assert actualizado.status_code == 200
+    assert actualizado.json()["precio"] == "75000.00"
+    assert actualizado.json()["duracion_dias"] == 45
+
+    membresias = {
+        item["id"]: item for item in client.get("/suscripciones/", headers=auth_headers).json()
+    }
+    assert membresias[suscripcion_actual["id"]]["saldo_pendiente"] == "50000.00"
+    assert membresias[suscripcion_actual["id"]]["fecha_fin"] == (
+        date.today() + timedelta(days=30)
+    ).isoformat()
+    pago_superior_al_precio_acordado = client.post(
+        "/pagos/",
+        json={
+            "suscripcion_id": suscripcion_actual["id"],
+            "monto": 60000,
+            "fecha_pago": date.today().isoformat(),
+            "metodo_pago": "DAVIPLATA",
+        },
+        headers=auth_headers,
+    )
+    assert pago_superior_al_precio_acordado.status_code == 400
+
+    renovada = client.post(
+        f"/suscripciones/{suscripcion_vencida['id']}/renovar",
+        headers=auth_headers,
+    )
+    assert renovada.status_code == 200
+    assert renovada.json()["saldo_pendiente"] == "60000.00"
+    assert renovada.json()["fecha_fin"] == (date.today() + timedelta(days=30)).isoformat()
+
+    nueva_membresia = client.post(
+        "/suscripciones/",
+        json={
+            "alumno_id": alumno["id"],
+            "plan_id": plan["id"],
+            "fecha_inicio": (date.today() - timedelta(days=46)).isoformat(),
+            "fecha_fin": (date.today() - timedelta(days=1)).isoformat(),
+        },
+        headers=auth_headers,
+    ).json()
+    nueva_renovacion = client.post(
+        f"/suscripciones/{nueva_membresia['id']}/renovar",
+        headers=auth_headers,
+    )
+    assert nueva_renovacion.status_code == 200
+    assert nueva_renovacion.json()["saldo_pendiente"] == "85000.00"
+    assert nueva_renovacion.json()["fecha_fin"] == (
+        date.today() + timedelta(days=45)
+    ).isoformat()
+
+
+def test_acudiente_solo_ve_saldos_pendientes_de_sus_alumnos(client, auth_headers):
+    alumnos = []
+    for documento, nombre in (
+        ("55550001", "Hijo uno"),
+        ("55550002", "Hija dos"),
+        ("55550003", "Alumno ajeno"),
+    ):
+        response = client.post(
+            "/alumnos/",
+            json={
+                "documento": documento,
+                "nombre_completo": nombre,
+                "categoria": "Juvenil",
+            },
+            headers=auth_headers,
+        )
+        assert response.status_code == 201
+        alumnos.append(response.json())
+
+    plan = client.post(
+        "/planes/",
+        json={"nombre": "Plan familiar", "precio": 50000, "duracion_dias": 30},
+        headers=auth_headers,
+    ).json()
+    suscripciones = []
+    for alumno in alumnos:
+        response = client.post(
+            "/suscripciones/",
+            json={
+                "alumno_id": alumno["id"],
+                "plan_id": plan["id"],
+                "fecha_inicio": date.today().isoformat(),
+                "fecha_fin": (date.today() + timedelta(days=30)).isoformat(),
+            },
+            headers=auth_headers,
+        )
+        assert response.status_code == 201
+        suscripciones.append(response.json())
+
+    pago = client.post(
+        "/pagos/",
+        json={
+            "suscripcion_id": suscripciones[0]["id"],
+            "monto": 20000,
+            "fecha_pago": date.today().isoformat(),
+            "metodo_pago": "DAVIPLATA",
+        },
+        headers=auth_headers,
+    )
+    assert pago.status_code == 201
+
+    guardian = client.post(
+        "/usuarios/",
+        json={
+            "username": "acudiente-deuda",
+            "email": "acudiente-deuda@example.com",
+            "password": "secure-pass",
+            "rol": "acudiente",
+            "alumno_ids": [alumnos[0]["id"], alumnos[1]["id"]],
+        },
+        headers=auth_headers,
+    )
+    assert guardian.status_code == 201
+    login = client.post(
+        "/token",
+        data={"username": "acudiente-deuda", "password": "secure-pass"},
+    )
+    guardian_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    obligaciones = client.get("/portal/mis-obligaciones", headers=guardian_headers)
+    assert obligaciones.status_code == 200
+    assert {item["alumno_id"] for item in obligaciones.json()} == {
+        alumnos[0]["id"],
+        alumnos[1]["id"],
+    }
+    saldos = {item["alumno_id"]: item["saldo_pendiente"] for item in obligaciones.json()}
+    assert saldos[alumnos[0]["id"]] == "30000.00"
+    assert saldos[alumnos[1]["id"]] == "50000.00"
+    assert alumnos[2]["id"] not in saldos
+
+
+def test_alumno_solo_ve_sus_obligaciones(client, auth_headers):
+    alumno = client.post(
+        "/alumnos/",
+        json={
+            "documento": "55550004",
+            "nombre_completo": "Alumno portal",
+            "categoria": "Juvenil",
+        },
+        headers=auth_headers,
+    ).json()
+    alumno_ajeno = client.post(
+        "/alumnos/",
+        json={
+            "documento": "55550005",
+            "nombre_completo": "Alumno ajeno",
+            "categoria": "Juvenil",
+        },
+        headers=auth_headers,
+    ).json()
+    plan = client.post(
+        "/planes/",
+        json={"nombre": "Plan portal alumno", "precio": 50000, "duracion_dias": 30},
+        headers=auth_headers,
+    ).json()
+    for ficha in (alumno, alumno_ajeno):
+        response = client.post(
+            "/suscripciones/",
+            json={
+                "alumno_id": ficha["id"],
+                "plan_id": plan["id"],
+                "fecha_inicio": date.today().isoformat(),
+                "fecha_fin": (date.today() + timedelta(days=30)).isoformat(),
+            },
+            headers=auth_headers,
+        )
+        assert response.status_code == 201
+    cuenta = client.post(
+        "/usuarios/",
+        json={
+            "username": "alumno-deuda",
+            "email": "alumno-deuda@example.com",
+            "password": "secure-pass",
+            "rol": "alumno",
+            "alumno_ids": [alumno["id"]],
+        },
+        headers=auth_headers,
+    )
+    assert cuenta.status_code == 201
+    login = client.post(
+        "/token",
+        data={"username": "alumno-deuda", "password": "secure-pass"},
+    )
+    alumno_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    obligaciones = client.get("/portal/mis-obligaciones", headers=alumno_headers)
+    assert obligaciones.status_code == 200
+    assert [item["alumno_id"] for item in obligaciones.json()] == [alumno["id"]]

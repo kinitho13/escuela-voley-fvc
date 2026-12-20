@@ -4,3 +4,9 @@ __pycache__/
 .env
 .vercel/
 postgres-data/
+voley.db
+*.db
+*.dump
+backups/
+static/avatars/
+data/

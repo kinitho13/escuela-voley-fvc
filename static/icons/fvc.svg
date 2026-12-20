@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#10253a"/>
+  <circle cx="256" cy="256" r="152" fill="none" stroke="#f4c20d" stroke-width="20"/>
+  <path d="M256 104c-51 49-82 104-94 165m246-91c-69 2-130 22-183 61m-67 119c32-61 80-107 138-139m112 189c-16-67-49-123-105-169m-166-16c67 19 124 55 171 106" fill="none" stroke="#fff" stroke-linecap="round" stroke-width="18"/>
+  <text x="256" y="456" fill="#fff" font-family="Arial,sans-serif" font-size="54" font-weight="700" text-anchor="middle">FVC</text>
+</svg>

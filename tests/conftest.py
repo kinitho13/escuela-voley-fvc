@@ -9,6 +9,7 @@ from sqlalchemy.pool import StaticPool
 # Importa tu aplicación FastAPI y la base de datos base
 # (Ajusta los nombres según la estructura real de tus archivos main.py / database.py)
 os.environ["DATABASE_URL"] = "sqlite://"
+os.environ["APP_ENV"] = "test"
 from main import app
 from database import Base, get_db
 

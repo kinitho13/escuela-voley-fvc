@@ -1,13 +1,12 @@
 from pathlib import Path
 
-from sqlalchemy import MetaData, Table, insert, select, text
+from sqlalchemy import MetaData, create_engine, func, insert, select, text
 
 from database import Base, engine
 import models
 
 
 SOURCE_DATABASE = Path(__file__).resolve().with_name("voley.db")
-TABLE_ORDER = ("usuarios", "alumnos", "planes", "suscripciones", "pagos", "asistencias")
 
 
 def migrar():
@@ -16,68 +15,114 @@ def migrar():
     if not SOURCE_DATABASE.is_file():
         raise FileNotFoundError(f"No se encontró la base local {SOURCE_DATABASE.name}.")
 
-    source_url = f"sqlite:///{SOURCE_DATABASE}"
-    from sqlalchemy import create_engine
-
-    source_engine = create_engine(source_url)
+    source_engine = create_engine(f"sqlite:///{SOURCE_DATABASE}")
     try:
-        Base.metadata.create_all(bind=engine)
         source_metadata = MetaData()
-        source_metadata.reflect(bind=source_engine, only=TABLE_ORDER)
+        source_metadata.reflect(bind=source_engine)
+        tablas_destino = list(Base.metadata.sorted_tables)
+        nombres_destino = {tabla.name for tabla in tablas_destino}
+        nombres_origen = set(source_metadata.tables)
+        tablas_desconocidas = nombres_origen - nombres_destino
+        if tablas_desconocidas:
+            raise RuntimeError(
+                "La base local contiene tablas sin modelo de destino: "
+                + ", ".join(sorted(tablas_desconocidas))
+                + ". No se inició la migración."
+            )
+        tablas_esenciales_faltantes = {"usuarios", "alumnos"} - nombres_origen
+        if tablas_esenciales_faltantes:
+            raise RuntimeError(
+                "Faltan tablas esenciales en la base local: "
+                + ", ".join(sorted(tablas_esenciales_faltantes))
+            )
 
-        missing_tables = set(TABLE_ORDER) - source_metadata.tables.keys()
-        if missing_tables:
-            raise RuntimeError("Faltan tablas en la base local: " + ", ".join(sorted(missing_tables)))
-
-        copied_counts = {}
+        Base.metadata.create_all(bind=engine)
+        conteos = {}
         with source_engine.connect() as source, engine.begin() as destination:
-            for table_name in TABLE_ORDER:
-                target_table = Base.metadata.tables[table_name]
-                destination_count = destination.execute(
-                    select(text("count(*)")).select_from(target_table)
+            for tabla in tablas_destino:
+                destino_con_datos = destination.execute(
+                    select(text("count(*)")).select_from(tabla)
                 ).scalar_one()
-                if destination_count:
+                if destino_con_datos:
                     raise RuntimeError(
-                        f"La tabla destino '{table_name}' ya contiene datos; no se modificó ninguna tabla."
+                        f"La tabla destino '{tabla.name}' ya contiene datos; "
+                        "no se modificó ninguna tabla."
                     )
 
-            for table_name in TABLE_ORDER:
-                source_table = source_metadata.tables[table_name]
-                target_table = Base.metadata.tables[table_name]
-                rows = source.execute(select(source_table)).mappings().all()
-                target_columns = {column.name for column in target_table.columns}
-                records = [
-                    {key: value for key, value in row.items() if key in target_columns}
-                    for row in rows
-                ]
-                if records:
-                    destination.execute(insert(target_table), records)
-                copied_counts[table_name] = len(records)
-
-            quote = engine.dialect.identifier_preparer.quote
-            for table_name in TABLE_ORDER:
-                target_table = Base.metadata.tables[table_name]
-                if "id" not in target_table.primary_key.columns:
+            for tabla in tablas_destino:
+                if tabla.name not in source_metadata.tables:
+                    conteos[tabla.name] = 0
                     continue
-                quoted_table = quote(table_name)
-                destination.execute(
-                    text(
-                        f"""
-                        SELECT setval(
-                            pg_get_serial_sequence(:table_name, 'id'),
-                            COALESCE((SELECT MAX(id) FROM {quoted_table}), 1),
-                            EXISTS(SELECT 1 FROM {quoted_table})
-                        )
-                        """
-                    ),
-                    {"table_name": table_name},
-                )
-        return copied_counts
+                tabla_origen = source_metadata.tables[tabla.name]
+                columnas_origen = set(tabla_origen.columns.keys())
+                columnas_destino = set(tabla.columns.keys())
+                columnas_sin_destino = columnas_origen - columnas_destino
+                if columnas_sin_destino:
+                    raise RuntimeError(
+                        f"No se puede migrar '{tabla.name}'; hay columnas sin modelo "
+                        "de destino: "
+                        + ", ".join(sorted(columnas_sin_destino))
+                    )
+                columnas_requeridas_sin_origen = [
+                    columna.name
+                    for columna in tabla.columns
+                    if columna.name not in columnas_origen
+                    and not columna.nullable
+                    and columna.default is None
+                    and columna.server_default is None
+                    and not columna.primary_key
+                ]
+                hay_filas = source.execute(
+                    select(text("1")).select_from(tabla_origen).limit(1)
+                ).first()
+                if hay_filas and columnas_requeridas_sin_origen:
+                    raise RuntimeError(
+                        f"No se puede migrar '{tabla.name}'; faltan columnas "
+                        "obligatorias en el origen: "
+                        + ", ".join(columnas_requeridas_sin_origen)
+                    )
+                filas_origen = source.execution_options(stream_results=True).execute(
+                    select(tabla_origen)
+                ).mappings()
+                cantidad = 0
+                while registros := filas_origen.fetchmany(20):
+                    registros_destino = [
+                        {
+                            nombre: valor
+                            for nombre, valor in fila.items()
+                            if nombre in columnas_destino
+                        }
+                        for fila in registros
+                    ]
+                    destination.execute(insert(tabla), registros_destino)
+                    cantidad += len(registros_destino)
+                conteos[tabla.name] = cantidad
+
+            for tabla in tablas_destino:
+                if "id" not in tabla.primary_key.columns:
+                    continue
+                valor_maximo = destination.execute(
+                    select(func.max(tabla.c.id))
+                ).scalar_one()
+                if valor_maximo is None:
+                    continue
+                secuencia = destination.execute(
+                    text("SELECT pg_get_serial_sequence(:tabla, 'id')"),
+                    {"tabla": tabla.name},
+                ).scalar_one()
+                if secuencia:
+                    destination.execute(
+                        text(
+                            "SELECT setval(CAST(:secuencia AS regclass), :valor, true)"
+                        ),
+                        {"secuencia": secuencia, "valor": valor_maximo},
+                    )
+        return conteos
     finally:
         source_engine.dispose()
 
 
 if __name__ == "__main__":
-    for table, count in migrar().items():
-        print(f"{table}: {count} registros copiados")
+    for tabla, cantidad in migrar().items():
+        print(f"{tabla}: {cantidad} registros copiados")
     print("Migración completada; la base SQLite original no fue modificada.")

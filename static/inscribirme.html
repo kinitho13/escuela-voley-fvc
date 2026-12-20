@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#10253a">
+  <title>Inscripción - FVC Volleyball Club Noeud Sportif</title>
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <link rel="stylesheet" href="/static/css/public.css">
+</head>
+<body class="inscription-page">
+  <main class="inscription-main">
+    <section class="inscription-card">
+      <img src="/static/logo.png" alt="FVC Volleyball Club Noeud Sportif" class="mx-auto mb-4 h-20 w-20 rounded-2xl object-cover">
+      <h1 class="text-center text-2xl font-bold">Inscripción de deportista</h1>
+      <p id="mensaje" class="mt-5 hidden rounded-xl p-3 text-sm" role="alert"></p>
+      <form id="form-inscripcion" class="registration-form mt-6 grid gap-4 sm:grid-cols-2">
+        <label class="sm:col-span-2">Nombre completo *
+          <input name="nombre_completo" required maxlength="120" autocomplete="name" class="mt-1 w-full rounded-xl border px-4 py-3">
+        </label>
+        <label>Documento *
+          <input name="documento" required maxlength="20" class="mt-1 w-full rounded-xl border px-4 py-3">
+        </label>
+        <label>Correo del deportista *
+          <input name="email" type="email" required maxlength="100" autocomplete="email" class="mt-1 w-full rounded-xl border px-4 py-3">
+        </label>
+        <label>Fecha de nacimiento
+          <input name="fecha_nacimiento" type="date" class="mt-1 w-full rounded-xl border px-4 py-3">
+        </label>
+        <label>Sexo
+          <select name="sexo" class="mt-1 w-full rounded-xl border px-4 py-3">
+            <option value="">Seleccionar</option>
+            <option value="Masculino">Masculino</option>
+            <option value="Femenino">Femenino</option>
+          </select>
+        </label>
+        <label>Teléfono de contacto
+          <input name="telefono" maxlength="20" autocomplete="tel" class="mt-1 w-full rounded-xl border px-4 py-3">
+        </label>
+        <label>Nombre del acudiente
+          <input name="nombre_acudiente" maxlength="120" class="mt-1 w-full rounded-xl border px-4 py-3">
+        </label>
+        <label>Correo del acudiente *
+          <input name="email_acudiente" type="email" required maxlength="100" autocomplete="email" class="mt-1 w-full rounded-xl border px-4 py-3">
+        </label>
+        <label>Teléfono del acudiente
+          <input name="telefono_acudiente" maxlength="20" class="mt-1 w-full rounded-xl border px-4 py-3">
+        </label>
+        <button type="submit" class="sm:col-span-2 rounded-xl bg-sky-800 px-4 py-3 font-semibold text-white">
+          Registrarme
+        </button>
+      </form>
+    </section>
+  </main>
+  <script src="/static/js/pwa.js" defer></script>
+  <script>
+    const form = document.getElementById('form-inscripcion');
+    const mensaje = document.getElementById('mensaje');
+
+    function mostrar(texto, error = false) {
+      mensaje.textContent = texto;
+      mensaje.className = `mt-5 rounded-xl p-3 text-sm ${error ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'}`;
+    }
+
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const button = form.querySelector('button[type="submit"]');
+      button.disabled = true;
+      button.textContent = 'Registrando...';
+      const datos = Object.fromEntries(new FormData(form));
+      if (!datos.fecha_nacimiento) delete datos.fecha_nacimiento;
+      if (!datos.sexo) delete datos.sexo;
+      try {
+        const respuesta = await fetch('/inscripciones/publica', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(datos),
+        });
+        const cuerpo = await respuesta.json();
+        if (!respuesta.ok) throw new Error(cuerpo.detail || 'No se pudo completar la inscripción.');
+        form.reset();
+        const correosEnviados = cuerpo.correo_enviado && cuerpo.correo_acudiente_enviado;
+        mostrar(
+          cuerpo.mensaje + (correosEnviados
+            ? ' Revisa los correos del deportista y del acudiente para activar ambas cuentas.'
+            : ' Si no recibiste un correo, comunícate con el club para solicitar el acceso.'),
+          !correosEnviados,
+        );
+      } catch (error) {
+        mostrar(error.message, true);
+      } finally {
+        button.disabled = false;
+        button.textContent = 'Registrarme';
+      }
+    });
+  </script>
+</body>
+</html>

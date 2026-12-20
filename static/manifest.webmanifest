@@ -1,0 +1,19 @@
+{
+  "name": "FVC Volleyball Club Noeud Sportif",
+  "short_name": "FVC Volleyball",
+  "description": "Gestión deportiva de FVC Volleyball Club Noeud Sportif",
+  "lang": "es-CO",
+  "start_url": "/login",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f3f6f8",
+  "theme_color": "#10253a",
+  "icons": [
+    {
+      "src": "/static/icons/fvc.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

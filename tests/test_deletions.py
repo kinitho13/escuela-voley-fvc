@@ -1,3 +1,6 @@
+from datetime import date, timedelta
+
+
 def test_delete_pago_and_protect_plan_with_subscriptions(client, auth_headers):
     alumno = client.post(
         "/alumnos/",
@@ -18,8 +21,8 @@ def test_delete_pago_and_protect_plan_with_subscriptions(client, auth_headers):
         json={
             "alumno_id": alumno["id"],
             "plan_id": plan["id"],
-            "fecha_inicio": "2026-11-01",
-            "fecha_fin": "2026-12-01",
+            "fecha_inicio": date.today().isoformat(),
+            "fecha_fin": (date.today() + timedelta(days=30)).isoformat(),
         },
         headers=auth_headers,
     ).json()
@@ -28,8 +31,8 @@ def test_delete_pago_and_protect_plan_with_subscriptions(client, auth_headers):
         json={
             "suscripcion_id": suscripcion["id"],
             "monto": 50000,
-            "fecha_pago": "2026-11-01",
-            "metodo_pago": "Efectivo",
+            "fecha_pago": date.today().isoformat(),
+            "metodo_pago": "NEQUI",
         },
         headers=auth_headers,
     )

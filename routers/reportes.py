@@ -2,7 +2,7 @@ from io import BytesIO
 from datetime import date
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
@@ -10,13 +10,13 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 from database import get_db
 import models
-from routers.auth import get_current_user
+from routers.auth import exigir_roles
 from routers.suscripciones import actualizar_estados_vencidos, respuestas_suscripciones
 
 router = APIRouter(
     prefix="/reportes",
     tags=["Reportes y Analíticas"],
-    dependencies=[Depends(get_current_user)]
+    dependencies=[Depends(exigir_roles("administrador", "colaborador"))]
 )
 
 @router.get("/financiero")
@@ -26,7 +26,7 @@ def reporte_financiero(db: Session = Depends(get_db)):
     total_pagos = db.query(models.PagoModel).count()
 
     return {
-        "sistema": "FVC - Escuela de Vóley",
+        "sistema": "FVC Volleyball Club Noeud Sportif",
         "total_ingresos": float(total_ingresos),
         "cantidad_pagos_registrados": total_pagos
     }
@@ -47,7 +47,7 @@ def reporte_suscripciones(db: Session = Depends(get_db)):
     activas = sum(suscripcion.estado == "Activa" for suscripcion in suscripciones)
 
     return {
-        "sistema": "FVC - Escuela de Vóley",
+        "sistema": "FVC Volleyball Club Noeud Sportif",
         "total_suscripciones": total_suscripciones,
         "suscripciones_activas": activas,
         "suscripciones_inactivas_o_vencidas": total_suscripciones - activas
@@ -55,11 +55,24 @@ def reporte_suscripciones(db: Session = Depends(get_db)):
 
 
 @router.get("/exportar-excel")
-def exportar_reportes_excel(db: Session = Depends(get_db)):
-    alumnos = db.query(models.AlumnoModel).order_by(models.AlumnoModel.nombre_completo).all()
+def exportar_reportes_excel(
+    alumno_id: int | None = Query(None, gt=0),
+    db: Session = Depends(get_db),
+):
+    consulta_alumnos = db.query(models.AlumnoModel)
+    if alumno_id is not None:
+        consulta_alumnos = consulta_alumnos.filter(models.AlumnoModel.id == alumno_id)
+    alumnos = consulta_alumnos.order_by(models.AlumnoModel.nombre_completo).all()
+    if alumno_id is not None and not alumnos:
+        raise HTTPException(status_code=404, detail="El deportista no existe.")
     planes = {plan.id: plan.nombre for plan in db.query(models.PlanModel).all()}
     alumnos_por_id = {alumno.id: alumno for alumno in alumnos}
     suscripciones = actualizar_estados_vencidos(db)
+    if alumno_id is not None:
+        suscripciones = [
+            suscripcion for suscripcion in suscripciones
+            if suscripcion.alumno_id == alumno_id
+        ]
     suscripciones_por_id = {suscripcion.id: suscripcion for suscripcion in suscripciones}
     estados_suscripcion = {
         suscripcion.id: suscripcion
@@ -68,7 +81,7 @@ def exportar_reportes_excel(db: Session = Depends(get_db)):
 
     workbook = Workbook()
     estudiantes = workbook.active
-    estudiantes.title = "Estudiantes"
+    estudiantes.title = "Deportistas"
     estudiantes.append([
         "ID", "Documento", "Nombre completo", "Categoría", "Fecha nacimiento",
         "Teléfono", "Acudiente", "Teléfono acudiente", "Fecha ingreso", "Activo",
@@ -82,7 +95,7 @@ def exportar_reportes_excel(db: Session = Depends(get_db)):
 
     membresias = workbook.create_sheet("Membresías")
     membresias.append([
-        "ID", "Estudiante", "Documento", "Plan", "Desde", "Válida hasta",
+        "ID", "Deportista", "Documento", "Plan", "Desde", "Válida hasta",
         "Vigencia", "Estado de pago", "Total pagado", "Saldo pendiente",
     ])
     for suscripcion in suscripciones:
@@ -90,7 +103,7 @@ def exportar_reportes_excel(db: Session = Depends(get_db)):
         alumno = alumnos_por_id.get(suscripcion.alumno_id)
         membresias.append([
             suscripcion.id,
-            alumno.nombre_completo if alumno else "Estudiante eliminado",
+            alumno.nombre_completo if alumno else "Deportista eliminado",
             alumno.documento if alumno else "",
             planes.get(suscripcion.plan_id, "Plan histórico"),
             suscripcion.fecha_inicio,
@@ -103,10 +116,15 @@ def exportar_reportes_excel(db: Session = Depends(get_db)):
 
     pagos = workbook.create_sheet("Pagos")
     pagos.append([
-        "ID", "Fecha", "Estudiante", "Documento", "Plan", "Periodo desde",
+        "ID", "Fecha", "Deportista", "Documento", "Plan", "Periodo desde",
         "Periodo hasta", "Monto", "Método", "Referencia",
     ])
-    registros_pago = db.query(models.PagoModel).order_by(
+    consulta_pagos = db.query(models.PagoModel)
+    if alumno_id is not None:
+        consulta_pagos = consulta_pagos.filter(
+            models.PagoModel.suscripcion_id.in_(suscripciones_por_id)
+        )
+    registros_pago = consulta_pagos.order_by(
         models.PagoModel.fecha_pago.desc(), models.PagoModel.id.desc()
     ).all()
     for pago in registros_pago:
@@ -114,11 +132,42 @@ def exportar_reportes_excel(db: Session = Depends(get_db)):
         alumno = alumnos_por_id.get(suscripcion.alumno_id) if suscripcion else None
         pagos.append([
             pago.id, pago.fecha_pago,
-            alumno.nombre_completo if alumno else "Estudiante eliminado",
+            alumno.nombre_completo if alumno else "Deportista eliminado",
             alumno.documento if alumno else "",
             planes.get(pago.plan_id, planes.get(suscripcion.plan_id, "Plan histórico") if suscripcion else "Plan histórico"),
             pago.periodo_inicio, pago.periodo_fin, float(Decimal(str(pago.monto))),
             pago.metodo_pago, pago.referencia,
+        ])
+
+    movimientos = workbook.create_sheet("Ingresos y gastos")
+    movimientos.append(["Fecha", "Tipo", "Clasificación", "Concepto", "Valor", "Referencia"])
+    consulta_movimientos = db.query(models.MovimientoFinancieroModel)
+    if alumno_id is not None:
+        pago_ids = [pago.id for pago in registros_pago]
+        kit_solicitud_ids = [
+            solicitud.id
+            for solicitud in db.query(models.SolicitudKitModel).filter(
+                models.SolicitudKitModel.alumno_id == alumno_id
+            ).all()
+        ]
+        consulta_movimientos = consulta_movimientos.filter(
+            (models.MovimientoFinancieroModel.pago_id.in_(pago_ids) if pago_ids else False)
+            | (
+                models.MovimientoFinancieroModel.solicitud_kit_id.in_(kit_solicitud_ids)
+                if kit_solicitud_ids else False
+            )
+        )
+    for movimiento in consulta_movimientos.order_by(
+        models.MovimientoFinancieroModel.fecha,
+        models.MovimientoFinancieroModel.id,
+    ).all():
+        movimientos.append([
+            movimiento.fecha,
+            movimiento.tipo,
+            movimiento.categoria,
+            movimiento.concepto,
+            float(movimiento.monto),
+            movimiento.referencia,
         ])
 
     for worksheet in workbook.worksheets:
@@ -134,7 +183,11 @@ def exportar_reportes_excel(db: Session = Depends(get_db)):
     output = BytesIO()
     workbook.save(output)
     output.seek(0)
-    filename = f"reporte_voley_{date.today().isoformat()}.xlsx"
+    filename = (
+        f"reporte_deportista_{alumno_id}_{date.today().isoformat()}.xlsx"
+        if alumno_id is not None
+        else f"reporte_voley_{date.today().isoformat()}.xlsx"
+    )
     return StreamingResponse(
         output,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -150,7 +203,7 @@ def reporte_asistencias(db: Session = Depends(get_db)):
     porcentaje = (presentes / total_registros * 100) if total_registros > 0 else 0.0
 
     return {
-        "sistema": "FVC - Escuela de Vóley",
+        "sistema": "FVC Volleyball Club Noeud Sportif",
         "total_registros_asistencia": total_registros,
         "asistencias_presente": presentes,
         "porcentaje_asistencia": round(porcentaje, 2)
