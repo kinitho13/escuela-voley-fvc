@@ -156,6 +156,56 @@ def test_importa_hermanos_con_una_sola_cuenta_de_acudiente(
     assert len(acudiente["alumno_ids"]) == 2
 
 
+def test_importa_ficha_restringida_sin_crear_accesos_ni_enviar_correos(
+    client, auth_headers, monkeypatch
+):
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
+    monkeypatch.setenv("SMTP_PORT", "587")
+    monkeypatch.setenv("SMTP_USER", "noeudprojet@gmail.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "test-password")
+    enviados = []
+    monkeypatch.setattr(
+        alumnos_router,
+        "enviar_correo_acceso_temporal",
+        lambda *args: enviados.append(args),
+    )
+    restriccion = client.post(
+        "/alumnos/restricciones-acceso",
+        json={"documento": "70123456"},
+        headers=auth_headers,
+    )
+    assert restriccion.status_code == 201
+
+    archivo = crear_excel([
+        ["70.123.456", "Deportista restringido", "Infantil", None, None, "Acudiente", None, "deportista701@example.com", "acudiente701@example.com"],
+    ])
+    respuesta = client.post(
+        "/alumnos/importar-excel",
+        files={
+            "archivo": (
+                "restringido.xlsx",
+                archivo,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+        headers=auth_headers,
+    )
+
+    assert respuesta.status_code == 200
+    assert respuesta.json()["importados"] == 1
+    assert respuesta.json()["cuentas_deportistas_creadas"] == 0
+    assert respuesta.json()["cuentas_acudientes_nuevas"] == 0
+    assert respuesta.json()["accesos_restringidos"] == 1
+    assert respuesta.json()["correos_enviados"] == 0
+    assert enviados == []
+    assert client.get("/alumnos/", headers=auth_headers).json()[0]["documento"] == "70.123.456"
+    usuarios = client.get("/usuarios/", headers=auth_headers).json()
+    assert not any(
+        item["email"] in {"deportista701@example.com", "acudiente701@example.com"}
+        for item in usuarios
+    )
+
+
 def test_importacion_reporta_fallos_de_correo_sin_borrar_cuentas(
     client, auth_headers, monkeypatch
 ):

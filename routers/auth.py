@@ -19,6 +19,7 @@ from jose import JWTError, jwt
 from pydantic import BaseModel, Field, field_validator
 import bcrypt
 
+from access_restrictions import documentos_restringidos, documento_en_restricciones
 from database import get_db
 from email_service import EmailError, enviar_correo, validar_configuracion_smtp
 import models
@@ -340,13 +341,18 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
 def alumnos_vinculados(db: Session, usuario: models.UsuarioModel):
     if usuario.rol not in {"alumno", "acudiente"}:
         return None
+    restricciones = documentos_restringidos(db)
     return [
         alumno_id
-        for (alumno_id,) in db.query(models.UsuarioAlumnoModel.alumno_id)
+        for alumno_id, documento in db.query(
+            models.UsuarioAlumnoModel.alumno_id,
+            models.AlumnoModel.documento,
+        )
         .join(models.AlumnoModel, models.AlumnoModel.id == models.UsuarioAlumnoModel.alumno_id)
         .filter(models.UsuarioAlumnoModel.usuario_id == usuario.id)
         .filter(models.AlumnoModel.activo.is_(True))
         .all()
+        if not documento_en_restricciones(documento, restricciones)
     ]
 
 

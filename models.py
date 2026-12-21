@@ -88,6 +88,22 @@ class Alumno(Base):
 AlumnoModel = Alumno
 
 
+class RestriccionAccesoDeportista(Base):
+    __tablename__ = "restricciones_acceso_deportistas"
+
+    id = Column(Integer, primary_key=True, index=True)
+    documento = Column(String(20), unique=True, nullable=False, index=True)
+    creado_en = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    creado_por = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
+
+
+RestriccionAccesoDeportistaModel = RestriccionAccesoDeportista
+
+
 class SesionClase(Base):
     __tablename__ = "sesiones_clase"
 

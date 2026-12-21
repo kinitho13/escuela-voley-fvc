@@ -20,6 +20,7 @@ router = APIRouter(
 TABLAS_RESPALDO = (
     models.UsuarioModel,
     models.AlumnoModel,
+    models.RestriccionAccesoDeportistaModel,
     models.PlanModel,
     models.SuscripcionModel,
     models.PagoModel,

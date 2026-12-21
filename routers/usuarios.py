@@ -7,6 +7,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from access_restrictions import (
+    alumnos_restringidos,
+    documento_tiene_restriccion,
+    normalizar_documento_acceso,
+)
 from database import get_db
 from routers.auth import MAX_PASSWORD_BYTES, exigir_rol, get_current_user, obtener_password_hash
 from categorias import categoria_por_edad_sexo, normalizar_sexo
@@ -55,6 +60,12 @@ class DeportistaCreate(BaseModel):
     @classmethod
     def normalizar_obligatorios(cls, value):
         return value.strip() if isinstance(value, str) else value
+
+    @field_validator("documento")
+    @classmethod
+    def validar_documento(cls, value):
+        normalizar_documento_acceso(value)
+        return value
 
     @field_validator("documento", "nombre_completo", "categoria")
     @classmethod
@@ -127,6 +138,12 @@ def _validar_alumnos_vinculados(
 ) -> list[int]:
     if len(set(alumno_ids)) != len(alumno_ids):
         raise HTTPException(status_code=422, detail="No repitas deportistas en los accesos vinculados.")
+    restringidos = alumnos_restringidos(db, alumno_ids)
+    if restringidos:
+        raise HTTPException(
+            status_code=403,
+            detail="No se puede crear ni vincular acceso para un deportista con restricción.",
+        )
     if rol == "alumno" and len(alumno_ids) != 1:
         raise HTTPException(status_code=422, detail="La cuenta de deportista debe vincularse a una sola ficha.")
     if rol == "acudiente" and not alumno_ids:
@@ -329,6 +346,11 @@ def crear_usuario(
             raise HTTPException(
                 status_code=409,
                 detail="Ya existe un deportista con ese documento. Selecciónalo en la lista.",
+            )
+        if documento_tiene_restriccion(db, datos.nuevo_deportista.documento):
+            raise HTTPException(
+                status_code=403,
+                detail="No se puede crear ni vincular acceso para un deportista con restricción.",
             )
         deportista_data = datos.nuevo_deportista.model_dump()
         sexo = normalizar_sexo(deportista_data.get("sexo"))

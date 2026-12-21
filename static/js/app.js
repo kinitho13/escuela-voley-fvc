@@ -270,10 +270,60 @@ async function descargarPlantillaDeportistas(){
     alert('No se pudo descargar la plantilla: '+error.message)
   }
 }
+async function gestionarRestriccionesAcceso(){
+  const d=$('#d')
+  const dibujar=restricciones=>{
+    d.innerHTML=`<form id="form-restricciones-acceso"><h3>Restricciones de acceso</h3>
+      <p class="account-description">La restricción se identifica por documento. Impide crear accesos al deportista y a acudientes para esa ficha; si ya existían, desactiva la cuenta directa del deportista y la desvincula de los acudientes. No se eliminan la ficha ni sus datos.</p>
+      <label>Documento de identidad<input name="documento" required maxlength="50" autocomplete="off"></label>
+      <p id="restriccion-error" class="form-message" role="alert"></p>
+      <button class="btn" type="submit">Restringir y revocar accesos</button>
+      <h4>Documentos restringidos (${restricciones.length})</h4>
+      ${restricciones.length?restricciones.map(item=>`<div class="r"><b>${esc(item.documento)}</b><button class="btn sec" type="button" data-documento="${esc(item.documento)}">Retirar restricción</button></div>`).join(''):'<p class="empty">No hay documentos restringidos.</p>'}
+      <p class="sub">Retirar una restricción no reactiva cuentas ni vuelve a vincular fichas automáticamente; la administración puede hacerlo después si corresponde.</p>
+      <div class="f"><button class="btn sec" type="button" id="cerrar-restricciones">Cerrar</button></div>
+    </form>`
+    d.querySelector('#cerrar-restricciones').onclick=()=>d.close()
+    d.querySelectorAll('[data-documento]').forEach(button=>{
+      button.onclick=async()=>{
+        const documento=button.dataset.documento
+        if(!confirm(`¿Retirar la restricción del documento ${documento}?`))return
+        try{
+          w()
+          await api(`/alumnos/restricciones-acceso/${encodeURIComponent(documento)}`,'DELETE')
+          await load()
+          dibujar(await api('/alumnos/restricciones-acceso'))
+        }catch(error){
+          d.querySelector('#restriccion-error').textContent='No se pudo retirar la restricción: '+error.message
+        }
+      }
+    })
+    d.querySelector('#form-restricciones-acceso').onsubmit=async event=>{
+      event.preventDefault()
+      const error=d.querySelector('#restriccion-error')
+      const documento=new FormData(event.currentTarget).get('documento').trim()
+      try{
+        w()
+        await api('/alumnos/restricciones-acceso','POST',{documento})
+        await load()
+        dibujar(await api('/alumnos/restricciones-acceso'))
+        alert('Restricción aplicada. El deportista no podrá iniciar sesión y los acudientes ya no tendrán acceso a esa ficha.')
+      }catch(errorRestriccion){
+        error.textContent='No se pudo aplicar la restricción: '+errorRestriccion.message
+      }
+    }
+  }
+  try{
+    dibujar(await api('/alumnos/restricciones-acceso'))
+    d.showModal()
+  }catch(error){
+    alert('No se pudieron consultar las restricciones: '+error.message)
+  }
+}
 function importarDeportistas(){
   const d=$('#d')
   d.innerHTML=`<form id="form-importar-deportistas"><h3>Importar deportistas</h3>
-    <p class="account-description">Carga deportistas desde Excel. Cada fila debe incluir un correo distinto para el deportista y otro para el acudiente; se crearán las cuentas y se enviará a cada uno su clave temporal.</p>
+    <p class="account-description">Carga deportistas desde Excel. Cada fila debe incluir un correo distinto para el deportista y otro para el acudiente; se crearán las cuentas y se enviará a cada uno su clave temporal, excepto cuando el documento tenga una restricción de acceso.</p>
     <button class="btn sec" type="button" onclick="descargarPlantillaDeportistas()">Descargar plantilla</button>
     <label class="file-field">Archivo Excel<input name="archivo" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label>
     <p class="sub">Límite: 5 MB y 2.000 filas. Descarga la plantilla actualizada; los correos deben ser únicos para cada cuenta. Las filas inválidas o duplicadas se informarán.</p>
@@ -304,7 +354,7 @@ function importarDeportistas(){
       const detalles=(body.errores||[]).slice(0,5).map(item=>`Fila ${item.fila}: ${item.error}`).join('\n')
       const restantes=Math.max(0,(body.errores||[]).length-5)
       const fallosCorreo=(body.correos_con_error||[]).slice(0,5).map(item=>`Filas ${(item.filas||[]).join(', ')} (${item.cuenta}): ${item.error}`).join('\n')
-      alert(`Importación terminada.\nDeportistas registrados: ${body.importados}.\nCuentas de acudiente nuevas: ${body.cuentas_acudientes_nuevas}.\nCorreos enviados: ${body.correos_enviados}.\nFilas con error: ${body.con_error}.${detalles?'\n\n'+detalles:''}${restantes?`\nY ${restantes} filas con error más.`:''}${fallosCorreo?'\n\nCorreos no enviados:\n'+fallosCorreo:''}`)
+      alert(`Importación terminada.\nDeportistas registrados: ${body.importados}.\nCuentas de deportistas creadas: ${body.cuentas_deportistas_creadas}.\nCuentas de acudiente nuevas: ${body.cuentas_acudientes_nuevas}.\nAccesos restringidos: ${body.accesos_restringidos||0}.\nCorreos enviados: ${body.correos_enviados}.\nFilas con error: ${body.con_error}.${detalles?'\n\n'+detalles:''}${restantes?`\nY ${restantes} filas con error más.`:''}${fallosCorreo?'\n\nCorreos no enviados:\n'+fallosCorreo:''}`)
     }catch(errorImportacion){
       if(errorImportacion!==0)error.textContent='No se pudo importar el archivo: '+errorImportacion.message
     }finally{
@@ -1734,7 +1784,7 @@ inicio(){
 alumnos(){
   const puedeGestionar=['administrador','colaborador'].includes(S.me.rol);
   const administrador=S.me.rol==='administrador';
-  const acciones=puedeGestionar?`<div class="student-actions"><button class="btn" onclick="nuevoAlumno()">+ Nuevo deportista</button><button class="btn sec" onclick="importarDeportistas()">Importar desde Excel</button></div>`:'';
+  const acciones=puedeGestionar?`<div class="student-actions"><button class="btn" onclick="nuevoAlumno()">+ Nuevo deportista</button><button class="btn sec" onclick="importarDeportistas()">Importar desde Excel</button>${administrador?'<button class="btn sec" onclick="gestionarRestriccionesAcceso()">Restricciones por documento</button>':''}</div>`:'';
   const filtro=filtros.alumnos;
   const lista=S.al.filter(a=>
     coincide(filtro.texto,nom(a),a.documento,a.telefono,a.telefono_acudiente)
@@ -2092,6 +2142,7 @@ Object.assign(window,{
   eliminarSesion,
   descargarPlantillaDeportistas,
   importarDeportistas,
+  gestionarRestriccionesAcceso,
   seleccionarDeportista,
   solicitarKit,
   editarPrecioKit,

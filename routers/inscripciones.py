@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy.orm import Session
 
+from access_restrictions import documento_tiene_restriccion, normalizar_documento_acceso
 from account_provisioning import (
     buscar_usuario_por_email,
     crear_cuenta_con_acceso_temporal,
@@ -82,6 +83,12 @@ class InscripcionCreate(BaseModel):
     def normalizar_textos(cls, value):
         return value.strip() if isinstance(value, str) else value
 
+    @field_validator("documento")
+    @classmethod
+    def validar_documento(cls, value):
+        normalizar_documento_acceso(value)
+        return value
+
     @field_validator("email", "email_acudiente")
     @classmethod
     def validar_email(cls, value):
@@ -139,6 +146,12 @@ def _registrar_inscripcion(datos: InscripcionCreate, db: Session):
     email = normalizar_email(datos.email)
     email_acudiente = normalizar_email(datos.email_acudiente)
     nombre = datos.nombre_completo.strip()
+
+    if documento_tiene_restriccion(db, documento):
+        raise HTTPException(
+            status_code=403,
+            detail="No se puede completar la inscripción con este documento. Comunícate con el club.",
+        )
 
     if buscar_usuario_por_email(db, email):
         raise HTTPException(

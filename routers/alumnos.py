@@ -13,10 +13,15 @@ from fastapi.responses import FileResponse, StreamingResponse
 from openpyxl import Workbook, load_workbook
 from openpyxl.utils.datetime import from_excel
 from openpyxl.utils.exceptions import InvalidFileException
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_serializer
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_serializer, field_validator
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from access_restrictions import (
+    aplicar_restriccion,
+    documentos_restringidos,
+    normalizar_documento_acceso,
+)
 from account_provisioning import (
     crear_cuenta_con_acceso_temporal,
     enviar_aviso_acceso_existente,
@@ -49,7 +54,7 @@ MAX_EXCEL_ROWS = 2000
 
 
 class AlumnoCreate(BaseModel):
-    documento: str = Field(..., max_length=20)
+    documento: str = Field(..., min_length=1, max_length=20)
     nombre_completo: str = Field(..., max_length=120)
     fecha_nacimiento: Optional[date] = None
     sexo: Optional[Literal["Masculino", "Femenino"]] = None
@@ -58,9 +63,30 @@ class AlumnoCreate(BaseModel):
     nombre_acudiente: Optional[str] = Field(None, max_length=120)
     telefono_acudiente: Optional[str] = Field(None, max_length=20)
 
+    @field_validator("documento")
+    @classmethod
+    def validar_documento(cls, value):
+        normalizar_documento_acceso(value)
+        return value.strip()
+
 
 class AlumnoEstadoUpdate(BaseModel):
     activo: bool
+
+
+class RestriccionAccesoCreate(BaseModel):
+    documento: str = Field(..., min_length=1, max_length=50)
+
+    @field_validator("documento")
+    @classmethod
+    def validar_documento(cls, value):
+        return normalizar_documento_acceso(value)
+
+
+class RestriccionAccesoResponse(BaseModel):
+    id: int
+    documento: str
+    creado_en: datetime
 
 
 class AlumnoResponse(AlumnoCreate):
@@ -435,9 +461,21 @@ async def importar_alumnos_excel(
                 ),
             )
 
-        existing_documents = {
-            documento for (documento,) in db.query(models.AlumnoModel.documento).all()
-        }
+        existing_documents = set()
+        for alumno_id, documento_existente in db.query(
+            models.AlumnoModel.id,
+            models.AlumnoModel.documento,
+        ).all():
+            try:
+                existing_documents.add(
+                    normalizar_documento_acceso(documento_existente or "")
+                )
+            except ValueError:
+                logger.warning(
+                    "Se omitió un documento no válido durante la importación alumno_id=%s",
+                    alumno_id,
+                )
+        documentos_con_restriccion = documentos_restringidos(db)
         usuarios_existentes = {
             usuario.email.lower(): usuario
             for usuario in db.query(models.UsuarioModel).all()
@@ -466,7 +504,12 @@ async def importar_alumnos_excel(
                 else None
             )
             documento = _valor_texto(record.get("documento"))
-            if documento in existing_documents or documento in seen_documents:
+            try:
+                documento_normalizado = normalizar_documento_acceso(documento or "")
+            except ValueError as error:
+                errores.append({"fila": row_number, "error": str(error)})
+                continue
+            if documento_normalizado in existing_documents or documento_normalizado in seen_documents:
                 errores.append({"fila": row_number, "error": f"Documento repetido: {documento or 'vacío'}"})
                 continue
             try:
@@ -506,7 +549,7 @@ async def importar_alumnos_excel(
                 detail = error.errors() if isinstance(error, ValidationError) else str(error)
                 errores.append({"fila": row_number, "error": str(detail)})
                 continue
-            seen_documents.add(alumno.documento)
+            seen_documents.add(documento_normalizado)
             seen_student_emails.add(email_deportista)
             candidatos.append({
                 "fila": row_number,
@@ -533,11 +576,17 @@ async def importar_alumnos_excel(
         avisos_acudientes_existentes = {}
         correos_pendientes = []
         deportistas_importados = 0
+        cuentas_deportistas_creadas = 0
+        accesos_restringidos = 0
         try:
             for candidato in candidatos_validos:
                 alumno = models.AlumnoModel(**preparar_alumno(candidato["alumno"]))
                 db.add(alumno)
                 db.flush()
+                if normalizar_documento_acceso(alumno.documento) in documentos_con_restriccion:
+                    deportistas_importados += 1
+                    accesos_restringidos += 1
+                    continue
                 usuario, clave_temporal = crear_cuenta_con_acceso_temporal(
                     db,
                     nombre=alumno.nombre_completo,
@@ -553,6 +602,7 @@ async def importar_alumnos_excel(
                     "nombre": alumno.nombre_completo,
                     "clave_temporal": clave_temporal,
                 })
+                cuentas_deportistas_creadas += 1
 
                 email_acudiente = candidato["email_acudiente"]
                 acudiente = acudientes_nuevos.get(email_acudiente)
@@ -652,13 +702,64 @@ async def importar_alumnos_excel(
             "importados": deportistas_importados,
             "con_error": len(errores),
             "errores": errores,
-            "cuentas_deportistas_creadas": deportistas_importados,
+            "cuentas_deportistas_creadas": cuentas_deportistas_creadas,
             "cuentas_acudientes_nuevas": len(acudientes_nuevos),
             "correos_enviados": correos_enviados,
             "correos_con_error": errores_correo,
+            "accesos_restringidos": accesos_restringidos,
         }
     finally:
         workbook.close()
+
+
+@router.get(
+    "/restricciones-acceso",
+    response_model=list[RestriccionAccesoResponse],
+    dependencies=[Depends(exigir_roles("administrador"))],
+)
+def listar_restricciones_acceso(db: Session = Depends(get_db)):
+    return db.query(models.RestriccionAccesoDeportistaModel).order_by(
+        models.RestriccionAccesoDeportistaModel.documento,
+    ).all()
+
+
+@router.post(
+    "/restricciones-acceso",
+    response_model=RestriccionAccesoResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(exigir_roles("administrador"))],
+)
+def crear_restriccion_acceso(
+    datos: RestriccionAccesoCreate,
+    db: Session = Depends(get_db),
+    current_user: models.UsuarioModel = Depends(get_current_user),
+):
+    restriccion, creada = aplicar_restriccion(db, datos.documento, current_user.id)
+    if not creada:
+        raise HTTPException(status_code=409, detail="Ese documento ya tiene una restricción de acceso.")
+    db.commit()
+    db.refresh(restriccion)
+    return restriccion
+
+
+@router.delete(
+    "/restricciones-acceso/{documento}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(exigir_roles("administrador"))],
+)
+def eliminar_restriccion_acceso(documento: str, db: Session = Depends(get_db)):
+    try:
+        documento_normalizado = normalizar_documento_acceso(documento)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    restriccion = db.query(models.RestriccionAccesoDeportistaModel).filter_by(
+        documento=documento_normalizado,
+    ).first()
+    if not restriccion:
+        raise HTTPException(status_code=404, detail="No existe una restricción para ese documento.")
+    db.delete(restriccion)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(

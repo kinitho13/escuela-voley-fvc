@@ -91,6 +91,10 @@ reales en este piloto.
 - Los coaches solo pueden modificar o borrar sesiones que tengan asignadas.
   El registro de horas debe coincidir con la fecha, categoría, hora de inicio y
   duración programadas en la sesión.
+- La administración puede restringir accesos por número de documento. La ficha
+  del deportista se conserva; la restricción impide crear accesos, desactiva la
+  cuenta directa existente y desvincula esa ficha de los acudientes. Quitarla
+  no reactiva cuentas ni restaura vínculos automáticamente.
 - Los endpoints dinámicos no se guardan en caché, y el service worker solo
   almacena la lista explícita de archivos de interfaz. Login, inscripción y
   restablecimiento son públicos; las fichas, fotos y documentos no lo son.
