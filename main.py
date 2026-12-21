@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import inspect, text
 
 from database import engine, Base, get_db, SessionLocal
-from routers import alumnos, planes, suscripciones, pagos, asistencias, reportes, auth, usuarios, respaldos, evaluaciones, sesiones, inscripciones, finanzas, kits, horas_coach
+from routers import alumnos, planes, suscripciones, pagos, asistencias, reportes, auth, usuarios, respaldos, evaluaciones, sesiones, inscripciones, finanzas, kits, horas_coach, diagnostico_brevo
 import models
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -416,6 +416,7 @@ app.include_router(inscripciones.router)
 app.include_router(finanzas.router)
 app.include_router(kits.router)
 app.include_router(horas_coach.router)
+app.include_router(diagnostico_brevo.router)
 
 @app.get("/", include_in_schema=False)
 def read_root():
