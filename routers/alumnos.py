@@ -38,6 +38,7 @@ from avatar_storage import (
 from database import get_db
 from email_service import EmailError, validar_configuracion_smtp
 from routers.auth import alumnos_accesibles, exigir_roles, get_current_user, puede_acceder_alumno
+from routers.evaluaciones import Evaluacion as EvaluacionModel
 from routers.suscripciones import actualizar_estados_vencidos, respuestas_suscripciones
 import models
 from categorias import categoria_por_edad_sexo, normalizar_sexo
@@ -973,10 +974,19 @@ def eliminar_alumno(alumno_id: int, db: Session = Depends(get_db)):
     tiene_asistencias = db.query(models.AsistenciaModel.id).filter(
         models.AsistenciaModel.alumno_id == alumno_id
     ).first()
-    if tiene_suscripciones or tiene_asistencias:
+    tiene_evaluaciones = db.query(EvaluacionModel.id).filter(
+        EvaluacionModel.alumno_id == alumno_id
+    ).first()
+    tiene_solicitudes_kit = db.query(models.SolicitudKitModel.id).filter(
+        models.SolicitudKitModel.alumno_id == alumno_id
+    ).first()
+    if tiene_suscripciones or tiene_asistencias or tiene_evaluaciones or tiene_solicitudes_kit:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="No se puede eliminar el deportista porque tiene suscripciones o asistencias registradas.",
+            detail=(
+                "No se puede eliminar el deportista porque tiene suscripciones, "
+                "asistencias, evaluaciones o solicitudes de kits registradas."
+            ),
         )
 
     tiene_accesos = db.query(models.UsuarioAlumnoModel.id).filter(

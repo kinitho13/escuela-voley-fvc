@@ -1,4 +1,5 @@
 from routers import alumnos as alumnos_router
+import models
 
 
 def test_crear_alumno(client, auth_headers):
@@ -38,6 +39,75 @@ def test_eliminar_alumno(client, auth_headers):
 
     assert delete_response.status_code == 204
     assert client.get("/alumnos/", headers=auth_headers).json() == []
+
+
+def test_no_elimina_deportista_con_evaluaciones(client, auth_headers):
+    alumno = client.post(
+        "/alumnos/",
+        json={"documento": "12345679", "nombre_completo": "Deportista evaluado"},
+        headers=auth_headers,
+    ).json()
+    evaluacion = client.post(
+        "/evaluaciones/",
+        json={
+            "alumno_id": alumno["id"],
+            "fecha": "2026-12-22",
+            "recepcion": 70,
+            "voleo": 70,
+            "saque": 70,
+            "remate": 70,
+            "bloqueo": 70,
+            "fisico": 70,
+        },
+        headers=auth_headers,
+    )
+    assert evaluacion.status_code == 201
+
+    respuesta = client.delete(f"/alumnos/{alumno['id']}", headers=auth_headers)
+
+    assert respuesta.status_code == 409
+    assert "evaluaciones" in respuesta.json()["detail"]
+    assert client.get(f"/alumnos/{alumno['id']}/historial", headers=auth_headers).status_code == 200
+
+
+def test_no_elimina_deportista_con_solicitud_de_kit(
+    client, auth_headers, db_session
+):
+    alumno = client.post(
+        "/alumnos/",
+        json={"documento": "12345680", "nombre_completo": "Deportista con kit"},
+        headers=auth_headers,
+    ).json()
+    usuario = db_session.query(models.UsuarioModel).filter_by(
+        username="test-admin"
+    ).one()
+    producto = models.KitProductoModel(
+        tipo="Mas",
+        nombre="Kit masculino",
+        precio=100000,
+        activo=True,
+    )
+    db_session.add(producto)
+    db_session.flush()
+    solicitud = models.SolicitudKitModel(
+        usuario_id=usuario.id,
+        alumno_id=alumno["id"],
+        producto_id=producto.id,
+        monto=100000,
+        talla="M",
+        medio_pago="NEQUI",
+        nombre_archivo="soporte.png",
+        tipo_archivo="image/png",
+        comprobante=b"png",
+    )
+    db_session.add(solicitud)
+    db_session.commit()
+
+    respuesta = client.delete(f"/alumnos/{alumno['id']}", headers=auth_headers)
+
+    assert respuesta.status_code == 409
+    assert "solicitudes de kits" in respuesta.json()["detail"]
+    assert client.get(f"/alumnos/{alumno['id']}/historial", headers=auth_headers).status_code == 200
 
 
 def test_subir_y_eliminar_avatar_alumno(client, auth_headers):

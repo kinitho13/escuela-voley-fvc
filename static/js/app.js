@@ -1693,6 +1693,21 @@ function editarAlumno(id){
   };
 }
 async function estadoAlumno(id,v){try{w();await api('/alumnos/'+id+'/estado','PATCH',{activo:v});await load();render()}catch(x){alert('No se pudo cambiar el estado: '+x.message)}}
+async function eliminarDeportista(id){
+  const alumno=S.al.find(item=>item.id===id);
+  if(!alumno)return;
+  if(!confirm('¿Eliminar definitivamente esta ficha? No podrá eliminarse si tiene suscripciones, asistencias, evaluaciones, solicitudes de kits o accesos vinculados.'))return;
+  const fichaAbierta=location.hash===`#alumno/${id}`;
+  try{
+    w();
+    await api(`/alumnos/${id}`,'DELETE');
+    await load();
+    if(fichaAbierta)location.hash='#alumnos';
+    else render();
+  }catch(error){
+    alert('No se pudo eliminar al deportista: '+error.message);
+  }
+}
 
 /* ---- páginas ---- */
 function panelSolicitudesPago(solicitudes){
@@ -1810,7 +1825,7 @@ alumnos(){
     <label>Estado<select onchange="cambiarFiltro('alumnos','estado',this.value)">${opcionesFiltro([['','Todos'],['activo','Activos'],['inactivo','Inactivos']],filtro.estado)}</select></label>
     <button class="btn sec clear-filter" onclick="limpiarFiltros('alumnos')">Limpiar filtros</button>
   </div>
-  <div class="card"><p class="sub">${lista.length} de ${S.al.length} deportistas</p>${lista.length?lista.map(a=>{const e=est(a);return`<div class="r athlete-row">${avatar(a)}<a href="#alumno/${a.id}" style="color:inherit;text-decoration:none"><b>${nom(a)}</b><small>${g(a,'categoria')} · ${g(a,'telefono_acudiente','telefono')||'sin teléfono'}${act(a)?'':' · Inactivo'}</small></a><div><span class="p ${e[1]}">${e[0]}</span>${administrador?` <button class="btn sec" onclick="cobrar(${a.id})">Cobrar</button>`:''}</div></div>`}).join(''):S.al.length?'<p class="empty">No hay deportistas que coincidan con los filtros.</p>':'<p class="empty">Aún no hay deportistas. Agrega el primero o impórtalos desde Excel.</p>'}</div>`;
+  <div class="card"><p class="sub">${lista.length} de ${S.al.length} deportistas</p>${lista.length?lista.map(a=>{const e=est(a);return`<div class="r athlete-row">${avatar(a)}<a href="#alumno/${a.id}" style="color:inherit;text-decoration:none"><b>${nom(a)}</b><small>${g(a,'categoria')} · ${g(a,'telefono_acudiente','telefono')||'sin teléfono'}${act(a)?'':' · Inactivo'}</small></a><div class="athlete-actions"><span class="p ${e[1]}">${e[0]}</span>${puedeGestionar?`<button class="btn sec" aria-label="Eliminar deportista" title="Eliminar deportista" onclick="eliminarDeportista(${a.id})">${icon('trash',15)}<span>Eliminar</span></button>`:''}${administrador?`<button class="btn sec" onclick="cobrar(${a.id})">Cobrar</button>`:''}</div></div>`}).join(''):S.al.length?'<p class="empty">No hay deportistas que coincidan con los filtros.</p>':'<p class="empty">Aún no hay deportistas. Agrega el primero o impórtalos desde Excel.</p>'}</div>`;
 },
 portal(deportistaId,seccion='rendimiento'){
   const acudiente=S.me.rol==='acudiente';
@@ -1912,11 +1927,11 @@ accesos(){
 },
 alumno(id){
   const a=S.al.find(x=>x.id==id);if(!a)return'<p class="empty">No encontré a ese deportista. <a href="#alumnos">Volver a deportistas</a></p>';
-  const e=est(a),pe=puedeEditar(),puedeAsignar=['administrador','colaborador'].includes(S.me.rol),f=g(a,'fecha_nacimiento'),edad=f?Math.floor((Date.now()-new Date(f))/315576e5)+' años · ':'';
+  const e=est(a),pe=puedeEditar(),puedeAsignar=['administrador','colaborador'].includes(S.me.rol),puedeEliminar=['administrador','colaborador'].includes(S.me.rol),f=g(a,'fecha_nacimiento'),edad=f?Math.floor((Date.now()-new Date(f))/315576e5)+' años · ':'';
   const membresias=S.su.filter(s=>s.alumno_id==a.id).sort((x,y)=>String(y.fecha_fin).localeCompare(String(x.fecha_fin)));
   const asi=S.as.filter(x=>x.alumno_id==a.id).sort((p,q)=>String(q.fecha).localeCompare(String(p.fecha))),ev=evs(a.id),medidas=medidasPorAlumno(a.id);
   return`<a href="#alumnos" style="color:var(--b);font-weight:600;text-decoration:none">Volver a deportistas</a>
-  <div class="top" style="margin-top:10px"><div><h1>${nom(a)}</h1><p class="sub">${g(a,'categoria')} · ${edad}Doc. ${g(a,'documento')}${act(a)?'':' · Inactivo'}</p></div><div>${S.me.rol==='administrador'?`<button class="btn" onclick="cobrar(${a.id})">Cobrar</button>`:''}${puedeAsignar?` <button class="btn" onclick="asignarPlan(${a.id})">Asignar plan</button>`:''}${pe?` <button class="btn sec" onclick="gestionarDocumentosAlumno(${a.id})">Documentación</button> <button class="btn sec" onclick="editarAlumno(${a.id})">Editar datos</button> <button class="btn sec" onclick="estadoAlumno(${a.id},${!act(a)})">${act(a)?'Desactivar':'Activar'}</button>`:''}</div></div>
+  <div class="top" style="margin-top:10px"><div><h1>${nom(a)}</h1><p class="sub">${g(a,'categoria')} · ${edad}Doc. ${g(a,'documento')}${act(a)?'':' · Inactivo'}</p></div><div>${S.me.rol==='administrador'?`<button class="btn" onclick="cobrar(${a.id})">Cobrar</button>`:''}${puedeAsignar?` <button class="btn" onclick="asignarPlan(${a.id})">Asignar plan</button>`:''}${pe?` <button class="btn sec" onclick="gestionarDocumentosAlumno(${a.id})">Documentación</button> <button class="btn sec" onclick="editarAlumno(${a.id})">Editar datos</button> <button class="btn sec" onclick="estadoAlumno(${a.id},${!act(a)})">${act(a)?'Desactivar':'Activar'}</button>`:''}${puedeEliminar?` <button class="btn danger" onclick="eliminarDeportista(${a.id})">${icon('trash',15)} Eliminar deportista</button>`:''}</div></div>
   <div class="g"><div class="k"><b>${pctAs(asi)}%</b><span>Asistencia</span></div><div class="k"><span class="p ${e[1]}">${e[0]}</span><br><span>${e[2]}</span></div>${ev.length?`<div class="k hi"><b>${prom(ev[ev.length-1]).toFixed(1)}</b><span>Rendimiento (de 100)</span></div>`:''}</div>
   ${puedeAsignar?`<div class="card"><h2>Planes asignados</h2>${membresias.length?membresias.map(m=>{const p=plan(m.plan_id);return`<div class="r"><div><b>${p?planTxt(p):'Plan'}</b><small>${g(m,'fecha_inicio')} al ${g(m,'fecha_fin')} · Corte: día ${g(m,'corte_dia')||'sin configurar'} · ${g(m,'estado_pago')}</small></div><div><span class="p ${m.estado==='Activa'?'ok':'e'}">${g(m,'estado')}</span> <b>${$$(m.saldo_pendiente)}</b> <button class="btn sec" onclick="editarCorteSuscripcion(${m.id})">Editar corte</button></div></div>`}).join(''):'<p class="empty">Aún no tiene un plan asignado.</p>'}</div>`:''}
   <div class="card"><div class="top" style="margin:0"><h2>Rendimiento</h2>${S.ev===null?'':`<button class="btn" onclick="nuevaEval(${a.id})">+ Nueva evaluación</button>`}</div>${rend(a.id)}</div>
@@ -2112,6 +2127,7 @@ Object.assign(window,{
   elegirAlumno,
   eliminarPlan,
   estadoAlumno,
+  eliminarDeportista,
   guardarAsistencia,
   nuevaEval,
   nuevoAlumno,
