@@ -40,14 +40,34 @@ def _username_disponible(db: Session, base: str) -> str:
 
 def generar_username(nombre: str, identificador: str, db: Session) -> str:
     nombre_normalizado = (
-        normalize("NFKD", nombre).encode("ascii", "ignore").decode("ascii").lower()
+        normalize("NFKD", nombre)
+        .encode("ascii", "ignore")
+        .decode("ascii")
+        .lower()
     )
-    base_nombre = re.sub(r"[^a-z0-9]+", ".", nombre_normalizado).strip(".")
-    base_identificador = re.sub(r"[^a-zA-Z0-9]+", "", identificador).lower()
-    base = f"{base_nombre[:35].rstrip('.') or 'usuario'}.{base_identificador}"[:50]
-    return _username_disponible(db, base)
 
+    partes = re.findall(r"[a-z0-9]+", nombre_normalizado)
 
+    if not partes:
+        return _username_disponible(db, "usuario")
+
+    primer_nombre = partes[0]
+    apellido = partes[-1]
+
+    for letra in primer_nombre:
+        base = f"{letra}.{apellido}"[:50]
+
+        existente = db.query(models.UsuarioModel.id).filter(
+            func.lower(models.UsuarioModel.username) == base.lower()
+        ).first()
+
+        if not existente:
+            return base
+
+    return _username_disponible(
+        db,
+        f"{primer_nombre[0]}.{apellido}"
+    )
 def crear_cuenta_con_acceso_temporal(
     db: Session,
     *,

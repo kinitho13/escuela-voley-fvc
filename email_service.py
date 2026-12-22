@@ -1,9 +1,12 @@
 import os
+import logging
 import smtplib
 import ssl
 from email.message import EmailMessage
 
 import requests
+
+logger = logging.getLogger(__name__)
 
 
 class EmailError(RuntimeError):
@@ -90,10 +93,13 @@ def _enviar_por_brevo(destinatario: str, asunto: str, cuerpo: str):
             timeout=15,
         )
         respuesta.raise_for_status()
+        logger.info("[CORREO] Brevo aceptó el mensaje.")
     except requests.HTTPError as error:
+        logger.error("[CORREO] Brevo rechazó el mensaje.")
         estado = error.response.status_code if error.response is not None else "desconocido"
         raise EmailDeliveryError(f"Brevo rechazó el correo (HTTP {estado}).") from error
     except requests.RequestException as error:
+        logger.error("[CORREO] Falló la comunicación con Brevo.")
         raise EmailDeliveryError("No se pudo entregar el correo mediante Brevo.") from error
 
 
@@ -122,6 +128,7 @@ def enviar_correo(destinatario: str, asunto: str, cuerpo: str):
             with smtplib.SMTP_SSL(host, puerto, context=contexto, timeout=15) as servidor:
                 servidor.login(usuario, contrasena)
                 servidor.send_message(mensaje)
+                logger.info("[CORREO] SMTP aceptó el mensaje.")
         else:
             with smtplib.SMTP(host, puerto, timeout=15) as servidor:
                 servidor.ehlo()
@@ -129,9 +136,12 @@ def enviar_correo(destinatario: str, asunto: str, cuerpo: str):
                 servidor.ehlo()
                 servidor.login(usuario, contrasena)
                 servidor.send_message(mensaje)
+                logger.info("[CORREO] SMTP aceptó el mensaje.")
     except smtplib.SMTPAuthenticationError as error:
+        logger.error("[CORREO] Error de autenticación SMTP.")
         raise EmailDeliveryError(
             "El servidor SMTP rechazó la autenticación. Verifica el usuario, la clave y la IP autorizada."
         ) from error
     except (OSError, smtplib.SMTPException) as error:
+        logger.error("[CORREO] Falló el envío SMTP.")
         raise EmailDeliveryError("No se pudo entregar el correo por SMTP.") from error
