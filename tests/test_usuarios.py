@@ -1,5 +1,6 @@
 from datetime import date, timedelta
 
+from routers import auth as auth_router
 from routers import inscripciones
 
 
@@ -520,6 +521,134 @@ def test_admin_actualiza_contrasena_y_conserva_vinculo_del_alumno(client, auth_h
     assert nuevo_login.status_code == 200
     nuevo_headers = {"Authorization": f"Bearer {nuevo_login.json()['access_token']}"}
     assert client.get("/alumnos/", headers=nuevo_headers).json() == []
+
+
+def test_admin_envia_clave_temporal_de_restauracion_por_correo(
+    client, auth_headers, monkeypatch
+):
+    enviados = []
+    monkeypatch.setenv("EMAIL_PROVIDER", "smtp")
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
+    monkeypatch.setenv("SMTP_PORT", "587")
+    monkeypatch.setenv("SMTP_USER", "mailer@example.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "test-password")
+    monkeypatch.setattr(
+        auth_router,
+        "enviar_correo",
+        lambda destinatario, asunto, cuerpo: enviados.append(
+            (destinatario, asunto, cuerpo)
+        ),
+    )
+    acceso = client.post(
+        "/usuarios/",
+        json={
+            "username": "usuario-recuperar",
+            "email": "usuario-recuperar@example.com",
+            "password": "old-password",
+            "rol": "colaborador",
+        },
+        headers=auth_headers,
+    )
+    assert acceso.status_code == 201
+
+    url = f"/usuarios/{acceso.json()['id']}/restablecer-contrasena"
+    solicitud = client.post(url, headers=auth_headers)
+
+    assert solicitud.status_code == 202
+    assert solicitud.json()["mensaje"] == "Se envió una contraseña temporal al correo registrado."
+    assert enviados[0][0] == "usuario-recuperar@example.com"
+    lineas_correo = enviados[0][2].splitlines()
+    indice_temporal = lineas_correo.index("Tu contraseña temporal es:")
+    clave_temporal = lineas_correo[indice_temporal + 1]
+    assert clave_temporal not in solicitud.text
+    assert client.post(url, headers=auth_headers).status_code == 429
+    assert len(enviados) == 1
+    assert client.post(
+        "/token",
+        data={"username": "usuario-recuperar", "password": clave_temporal},
+    ).status_code == 401
+
+    confirmacion = client.post(
+        "/auth/password-reset/confirm",
+        json={
+            "email": "usuario-recuperar@example.com",
+            "temporary_password": clave_temporal,
+            "new_password": "new-password",
+        },
+    )
+
+    assert confirmacion.status_code == 200
+    assert client.post(
+        "/token",
+        data={"username": "usuario-recuperar", "password": "new-password"},
+    ).status_code == 200
+
+
+def test_admin_no_envia_clave_temporal_a_acceso_inactivo(client, auth_headers):
+    acceso = client.post(
+        "/usuarios/",
+        json={
+            "username": "usuario-inactivo",
+            "email": "usuario-inactivo@example.com",
+            "password": "old-password",
+            "rol": "colaborador",
+        },
+        headers=auth_headers,
+    )
+    assert acceso.status_code == 201
+    actualizado = client.put(
+        f"/usuarios/{acceso.json()['id']}",
+        json={
+            "username": "usuario-inactivo",
+            "email": "usuario-inactivo@example.com",
+            "password": "old-password",
+            "rol": "colaborador",
+            "activo": False,
+        },
+        headers=auth_headers,
+    )
+    assert actualizado.status_code == 200
+
+    solicitud = client.post(
+        f"/usuarios/{acceso.json()['id']}/restablecer-contrasena",
+        headers=auth_headers,
+    )
+
+    assert solicitud.status_code == 409
+
+
+def test_solo_administrador_puede_solicitar_restauracion_de_acceso(
+    client, auth_headers
+):
+    acceso = client.post(
+        "/usuarios/",
+        json={
+            "username": "colaborador-restablecer",
+            "email": "colaborador-restablecer@example.com",
+            "password": "old-password",
+            "rol": "colaborador",
+        },
+        headers=auth_headers,
+    )
+    assert acceso.status_code == 201
+    login = client.post(
+        "/token",
+        data={
+            "username": "colaborador-restablecer",
+            "password": "old-password",
+        },
+    )
+    assert login.status_code == 200
+    headers_colaborador = {
+        "Authorization": f"Bearer {login.json()['access_token']}"
+    }
+
+    solicitud = client.post(
+        f"/usuarios/{acceso.json()['id']}/restablecer-contrasena",
+        headers=headers_colaborador,
+    )
+
+    assert solicitud.status_code == 403
 
 
 def test_admin_edita_datos_rol_estado_y_vinculos_del_acceso(client, auth_headers):

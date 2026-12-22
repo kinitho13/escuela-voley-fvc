@@ -13,8 +13,15 @@ from access_restrictions import (
     normalizar_documento_acceso,
 )
 from database import get_db
-from routers.auth import MAX_PASSWORD_BYTES, exigir_rol, get_current_user, obtener_password_hash
+from routers.auth import (
+    MAX_PASSWORD_BYTES,
+    emitir_clave_temporal_restauracion,
+    exigir_rol,
+    get_current_user,
+    obtener_password_hash,
+)
 from categorias import categoria_por_edad_sexo, normalizar_sexo
+from email_service import EmailError
 import models
 
 router = APIRouter(
@@ -435,6 +442,33 @@ def actualizar_usuario(
     db.commit()
     db.refresh(usuario)
     return _respuesta_usuario(db, usuario)
+
+
+@router.post("/{usuario_id}/restablecer-contrasena", status_code=status.HTTP_202_ACCEPTED)
+def restablecer_contrasena_usuario(
+    usuario_id: int,
+    db: Session = Depends(get_db),
+):
+    usuario = db.query(models.UsuarioModel).filter(
+        models.UsuarioModel.id == usuario_id
+    ).first()
+    if not usuario:
+        raise HTTPException(status_code=404, detail="El usuario no existe.")
+    if not usuario.activo:
+        raise HTTPException(
+            status_code=409,
+            detail="Activa la cuenta antes de enviar una contraseña temporal.",
+        )
+    try:
+        enviada = emitir_clave_temporal_restauracion(db, usuario)
+    except EmailError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    if not enviada:
+        raise HTTPException(
+            status_code=429,
+            detail="Ya se envió una contraseña temporal recientemente. Espera un minuto para volver a solicitarla.",
+        )
+    return {"mensaje": "Se envió una contraseña temporal al correo registrado."}
 
 
 @router.delete("/{usuario_id}", status_code=status.HTTP_204_NO_CONTENT)

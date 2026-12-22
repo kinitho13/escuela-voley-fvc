@@ -26,7 +26,7 @@ import {
   SK,
   tok,
   w,
-} from './core.js?v=20261219-3';
+} from './core.js?v=20261222-2';
 
 const cats=()=>[...new Set([...CATS,...S.al.map(a=>g(a,'categoria')).filter(Boolean)])];
 const TIPOS_DOCUMENTO_DEPORTISTA=[
@@ -664,6 +664,18 @@ async function eliminarAcceso(id){
     render();
   }catch(error){
     alert('No se pudo eliminar el acceso: '+error.message);
+  }
+}
+async function restablecerContrasenaAcceso(usuarioId){
+  const usuario=S.usuarios.find(item=>item.id===usuarioId);
+  if(!usuario||!usuario.activo)return;
+  if(!confirm(`¿Enviar una contraseña temporal a ${usuario.email}? Vence en 30 minutos y solo sirve para establecer una contraseña nueva.`))return;
+  try{
+    w();
+    const respuesta=await api(`/usuarios/${usuario.id}/restablecer-contrasena`,'POST');
+    alert(respuesta.mensaje);
+  }catch(error){
+    alert('No se pudo enviar la contraseña temporal: '+error.message);
   }
 }
 function gestionarDocumentosCoach(usuarioId){
@@ -1893,8 +1905,8 @@ accesos(){
     </div>
     <div class="card"><p class="sub">${lista.length} de ${S.usuarios.length} accesos</p>${lista.length?lista.map(usuario=>{
       const vinculados=(usuario.alumno_ids||[]).map(id=>S.al.find(a=>a.id===id)).filter(Boolean);
-      return`<div class="r"><div><b>${g(usuario,'username')}</b><small>${g(usuario,'email')} · ${rolNombre(usuario.rol)}${vinculados.length?' · '+vinculados.map(nom).join(', '):''}</small></div>
-        <div><span class="p ${usuario.activo?'ok':'e'}">${usuario.activo?'Activo':'Inactivo'}</span> <button class="btn sec" onclick="editarAcceso(${usuario.id})">Editar acceso</button>${usuario.rol==='entrenador'?` <button class="btn sec" onclick="gestionarDocumentosCoach(${usuario.id})">Subir documentos del coach (${(usuario.documentos_entrenador||[]).length}/4)</button>`:''} <button class="btn sec" onclick="editarContrasena(${usuario.id})">Cambiar contraseña</button>${usuario.id===S.me.id?'':` <button class="btn sec" onclick="eliminarAcceso(${usuario.id})">Eliminar</button>`}</div></div>`;
+      return`<div class="r access-row"><div class="access-summary"><b>${g(usuario,'username')}</b><small>${g(usuario,'email')} · ${rolNombre(usuario.rol)}${vinculados.length?' · '+vinculados.map(nom).join(', '):''}</small><span class="p ${usuario.activo?'ok':'e'}">${usuario.activo?'Activo':'Inactivo'}</span></div>
+        <div class="access-actions"><button class="btn sec" aria-label="Editar acceso" title="Editar acceso" onclick="editarAcceso(${usuario.id})">${icon('edit',15)}<span>Editar</span></button>${usuario.rol==='entrenador'?`<button class="btn sec" aria-label="Documentos del coach" title="Documentos del coach" onclick="gestionarDocumentosCoach(${usuario.id})">${icon('file',15)}<span>Documentos</span></button>`:''}<button class="btn sec" aria-label="Enviar clave temporal" title="Enviar clave temporal" onclick="restablecerContrasenaAcceso(${usuario.id})" ${usuario.activo?'':'disabled'}>${icon('key',15)}<span>Clave temporal</span></button><button class="btn sec" aria-label="Cambiar contraseña" title="Cambiar contraseña" onclick="editarContrasena(${usuario.id})">${icon('lock',15)}<span>Cambiar clave</span></button>${usuario.id===S.me.id?'':`<button class="btn sec" aria-label="Eliminar acceso" title="Eliminar acceso" onclick="eliminarAcceso(${usuario.id})">${icon('trash',15)}<span>Eliminar</span></button>`}</div></div>`;
     }).join(''):S.usuarios.length?'<p class="empty">No hay accesos que coincidan con los filtros.</p>':'<p class="empty">Todavía no hay cuentas de acceso.</p>'}</div>
     <p class="sub">Los deportistas ven su ficha. Los acudientes consultan solo los deportistas vinculados. Los coaches pueden revisar asistencia y evaluaciones.</p>`;
 },
@@ -2109,6 +2121,7 @@ Object.assign(window,{
   recibo,
   render,
   eliminarAcceso,
+  restablecerContrasenaAcceso,
   gestionarDocumentosCoach,
   gestionarDocumentosAlumno,
   eliminarDocumentoAlumno,

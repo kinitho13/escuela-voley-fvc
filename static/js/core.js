@@ -46,6 +46,10 @@ export const NAV_FINANZAS = ['finanzas', 'wallet', 'Ingresos y gastos'];
 
 const iconos = {
   home: '<path d="m3 10 9-7 9 7"/><path d="M5 9v12h14V9"/><path d="M9 21v-7h6v7"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/>',
+  file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h8"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="m10.85 12.15 7-7 3 3-2 2-2-2-2 2 2 2-3 3"/>',
+  trash: '<path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6"/><path d="M10 11v5m4-5v5"/>',
   users: '<path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   check: '<path d="m8 12 3 3 5-6"/><circle cx="12" cy="12" r="9"/>',
   wallet: '<rect x="3" y="6" width="18" height="15" rx="2"/><path d="M3 9h18"/><path d="M16 15h2"/><path d="M6 6V4a1 1 0 0 1 1-1h12"/>',

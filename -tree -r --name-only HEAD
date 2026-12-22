@@ -1,0 +1,77 @@
+[33m98fd6ba[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32mmain[m[33m)[m Initial commit
+ static/login.html | 44 [32m+++++++++++++++++++++++++++++++++++[m[31m-------[m
+ 1 file changed, 37 insertions(+), 7 deletions(-)
+[33m267a681[m Initial commit
+ routers/alumnos.py | 2 [32m+[m[31m-[m
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+[33m5ef105a[m Initial commit
+ .dockerignore                             |   16 [32m+[m
+ .env.example                              |   37 [32m+[m
+ .gitignore                                |    6 [32m+[m
+ .vscode/settings.json                     |    3 [32m+[m
+ Dockerfile                                |    2 [32m+[m[31m-[m
+ account_provisioning.py                   |  137 [32m+[m
+ avatar_storage.py                         |  160 [32m++[m
+ billing.py                                |   40 [32m+[m
+ categorias.py                             |   62 [32m+[m
+ configurar_supabase.py                    |    3 [32m+[m[31m-[m
+ database.py                               |   35 [32m+[m[31m-[m
+ datos_migracion.sql                       |  124 [32m+[m
+ docker-compose.yml                        |    2 [32m+[m[31m-[m
+ docs/correo-notificaciones.md             |   85 [32m+[m
+ docs/despliegue-render-supabase-piloto.md |  101 [32m+[m
+ docs/pagos-electronicos.md                |    7 [32m+[m
+ docs/pagos-wompi.md                       |    7 [32m+[m
+ email_service.py                          |  137 [32m+[m
+ main.py                                   |  375 [32m++[m[31m-[m
+ migracion_voley.sql                       |  205 [32m++[m
+ migrar_a_supabase.py                      |  145 [32m+[m[31m-[m
+ models.py                                 |  277 [32m+[m[31m-[m
+ render.yaml                               |   35 [32m+[m
+ routers/alumnos.py                        |  648 [32m++++[m[31m-[m
+ routers/asistencias.py                    |  144 [32m+[m[31m-[m
+ routers/auth.py                           |  484 [32m+++[m[31m-[m
+ routers/evaluaciones.py                   |  173 [32m++[m
+ routers/finanzas.py                       |  170 [32m++[m
+ routers/horas_coach.py                    |  553 [32m++++[m
+ routers/inscripciones.py                  |  253 [32m++[m
+ routers/kits.py                           |  277 [32m++[m
+ routers/pagos.py                          |  844 [32m+++++[m[31m-[m
+ routers/planes.py                         |   25 [32m+[m[31m-[m
+ routers/reportes.py                       |   83 [32m+[m[31m-[m
+ routers/respaldos.py                      |   14 [32m+[m[31m-[m
+ routers/sesiones.py                       |  253 [32m++[m
+ routers/suscripciones.py                  |  163 [32m+[m[31m-[m
+ routers/usuarios.py                       |  306 [32m++[m[31m-[m
+ seed.py                                   |   22 [32m+[m[31m-[m
+ static/.index.html.swp                    |  Bin [31m16384[m -> [32m0[m bytes
+ static/css/app.css                        |  297 [32m+++[m
+ static/css/public.css                     |   23 [32m+[m
+ static/icons/fvc.svg                      |    6 [32m+[m
+ static/index.html                         | 1008 [32m+[m[31m-------[m
+ static/inscribirme.html                   |   98 [32m+[m
+ static/js/app.js                          | 2115 [32m++++++++++++++++[m
+ static/js/core.js                         |  286 [32m+++[m
+ static/js/pwa.js                          |    6 [32m+[m
+ static/login.html                         |  133 [32m+[m[31m-[m
+ static/manifest.webmanifest               |   19 [32m+[m
+ static/service-worker.js                  |   63 [32m+[m
+ tests/conftest.py                         |    1 [32m+[m
+ tests/test_alumnos.py                     |  162 [32m+[m[31m-[m
+ tests/test_asistencias.py                 |   43 [32m+[m
+ tests/test_auth.py                        |  240 [32m++[m
+ tests/test_avatar_storage.py              |  113 [32m+[m
+ tests/test_configuracion_supabase.py      |    6 [32m+[m[31m-[m
+ tests/test_deletions.py                   |   11 [32m+[m[31m-[m
+ tests/test_email_service.py               |  105 [32m+[m
+ tests/test_horas_coach.py                 |  354 [32m+++[m
+ tests/test_importacion_alumnos.py         |  148 [32m+[m[31m-[m
+ tests/test_operaciones_extra.py           |  159 [32m+[m[31m-[m
+ tests/test_pagos.py                       |  662 [32m++++[m[31m-[m
+ tests/test_schema_migrations.py           |  105 [32m+[m
+ tests/test_security.py                    |  208 [32m++[m
+ tests/test_sesiones.py                    |  269 [32m++[m
+ tests/test_static_files.py                |   57 [32m+[m[31m-[m
+ tests/test_suscripciones.py               |  384 [32m++[m[31m-[m
+ tests/test_usuarios.py                    |  489 [32m+++[m[31m-[m
+ 69 files changed, 12725 insertions(+), 1258 deletions(-)

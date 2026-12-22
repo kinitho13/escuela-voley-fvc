@@ -476,6 +476,18 @@ def solicitar_restauracion_contrasena(
     if not usuario:
         return mensaje_generico
 
+    try:
+        emitir_clave_temporal_restauracion(db, usuario)
+    except EmailError as error:
+        logger.exception("No se pudo enviar el correo de restablecimiento para usuario_id=%s", usuario.id)
+        raise HTTPException(
+            status_code=503,
+            detail=str(error),
+        ) from error
+    return mensaje_generico
+
+
+def emitir_clave_temporal_restauracion(db: Session, usuario: models.UsuarioModel) -> bool:
     ahora = datetime.now(timezone.utc)
     token_reciente = db.query(models.PasswordResetTokenModel).filter(
         models.PasswordResetTokenModel.usuario_id == usuario.id,
@@ -486,7 +498,7 @@ def solicitar_restauracion_contrasena(
         if creado_en.tzinfo is None:
             creado_en = creado_en.replace(tzinfo=timezone.utc)
         if creado_en > ahora - timedelta(minutes=1):
-            return mensaje_generico
+            return False
 
     db.query(models.PasswordResetTokenModel).filter(
         models.PasswordResetTokenModel.usuario_id == usuario.id,
@@ -518,15 +530,11 @@ def solicitar_restauracion_contrasena(
                 "Si no solicitaste este cambio, puedes ignorar este mensaje."
             ),
         )
-    except EmailError as error:
+    except EmailError:
         token_guardado.usado_en = ahora
         db.commit()
-        logger.exception("No se pudo enviar el correo de restablecimiento para usuario_id=%s", usuario.id)
-        raise HTTPException(
-            status_code=503,
-            detail=str(error),
-        ) from error
-    return mensaje_generico
+        raise
+    return True
 
 
 @router.post("/auth/password-reset/confirm")

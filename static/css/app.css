@@ -2,7 +2,7 @@
 @media(prefers-color-scheme:dark){:root{--bg:#0c1722;--c:#14263a;--t:#e8eef3;--m:#93a4b4;--l:#243a50;--b:#2a8fb3;--ok:#34c38f;--w:#f0b44c;--e:#ff7b6b}}
 *{box-sizing:border-box;margin:0}
 body{font:15px/1.45 "Avenir Next","Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--t);min-height:100dvh}
-aside{display:none;position:fixed;inset:0 auto 0 0;width:240px;background:var(--ink);padding:24px 14px;flex-direction:column;gap:2px}
+aside{display:none;position:fixed;inset:0 auto 0 0;width:240px;background:var(--ink);padding:24px 14px;flex-direction:column;gap:2px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .logo{color:#fff;font-size:24px;font-weight:800;letter-spacing:-.5px;padding:0 10px}
 .logo small{display:block;font-size:12px;font-weight:500;color:#9fb3c5;letter-spacing:0;margin-bottom:22px}
 .logo b{color:var(--y)}
@@ -102,11 +102,12 @@ button:disabled{opacity:.6;cursor:wait}
   .mobile-action.on{border-color:#ffffff75;background:#ffffff18}
   #mobile-logout{cursor:pointer}
   main{padding:calc(76px + env(safe-area-inset-top)) 14px calc(88px + env(safe-area-inset-bottom))}
-  .bn{justify-content:flex-start;gap:0;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;padding-bottom:max(env(safe-area-inset-bottom),4px)}
-  .bn::-webkit-scrollbar{display:none}
-  .bn a{flex:0 0 72px;padding:7px 3px;white-space:nowrap}
+  .bn{justify-content:flex-start;gap:0;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;scrollbar-width:thin;padding-bottom:max(env(safe-area-inset-bottom),4px)}
+  .bn::-webkit-scrollbar{height:3px}
+  .bn::-webkit-scrollbar-thumb{background:var(--b);border-radius:3px}
+  .bn a{display:flex;flex:0 0 clamp(64px,18vw,82px);min-height:58px;flex-direction:column;align-items:center;padding:7px 3px;white-space:normal;scroll-snap-align:start}
   .bn a .icon{display:block;margin:0 auto 3px}
-  .bn a span{font-size:10px}
+  .bn a span{font-size:10px;line-height:1.1}
   .dashboard-hero{min-height:142px;padding:21px 18px;border-radius:15px}
   .hero-icon{width:46px;height:46px;border-radius:14px}
   .metrics-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
@@ -128,6 +129,13 @@ button:disabled{opacity:.6;cursor:wait}
   .metric-card{gap:7px;padding:10px}
 }
 .student-actions{display:flex;flex-wrap:wrap;gap:8px}
+.access-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,1.2fr);align-items:center}
+.access-summary{min-width:0;overflow-wrap:anywhere}
+.access-summary .p{display:inline-block;margin-top:5px}
+.access-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.access-actions .btn{display:flex;width:100%;min-height:34px;align-items:center;justify-content:center;gap:5px;padding:6px 8px;font-size:12px;line-height:1.15;white-space:normal}
+.access-actions .icon{width:15px;height:15px}
+@media(max-width:600px){.access-row{grid-template-columns:1fr}.access-actions{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .link-fieldset{min-width:0;margin:12px 0;padding:12px;border:1px solid var(--l);border-radius:11px}
 .link-fieldset legend{padding:0 6px;font-size:13px;font-weight:700}
 .check-list{display:grid;gap:7px;max-height:220px;overflow:auto}
