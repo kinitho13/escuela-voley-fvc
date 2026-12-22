@@ -212,6 +212,11 @@ def crear_suscripcion(suscripcion: SuscripcionCreate, db: Session = Depends(get_
     plan = db.query(models.PlanModel).filter(models.PlanModel.id == suscripcion.plan_id).first()
     if not plan:
         raise HTTPException(status_code=404, detail="El plan especificado no existe.")
+    if plan.activo is False:
+        raise HTTPException(
+            status_code=409,
+            detail="El plan está desactivado y no se puede asignar a una nueva membresía.",
+        )
 
     nueva_suscripcion = models.SuscripcionModel(
         **suscripcion.model_dump(),
@@ -249,6 +254,11 @@ def actualizar_suscripcion(
         raise HTTPException(status_code=404, detail="El plan especificado no existe.")
 
     cambiar_plan = suscripcion_db.plan_id != suscripcion.plan_id
+    if cambiar_plan and plan.activo is False:
+        raise HTTPException(
+            status_code=409,
+            detail="El plan está desactivado y no se puede asignar a una membresía.",
+        )
     cambiar_periodo = (
         suscripcion_db.fecha_inicio != suscripcion.fecha_inicio
         or suscripcion_db.fecha_fin != suscripcion.fecha_fin

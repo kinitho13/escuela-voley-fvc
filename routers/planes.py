@@ -29,6 +29,10 @@ class PlanResponse(PlanCreate):
     activo: bool
 
 
+class PlanEstadoUpdate(BaseModel):
+    activo: bool
+
+
 @router.post(
     "/",
     response_model=PlanResponse,
@@ -46,6 +50,26 @@ def crear_plan(plan: PlanCreate, db: Session = Depends(get_db)):
 @router.get("/", response_model=List[PlanResponse])
 def listar_planes(db: Session = Depends(get_db)):
     return db.query(models.PlanModel).all()
+
+
+@router.patch(
+    "/{plan_id}/estado",
+    response_model=PlanResponse,
+    dependencies=[Depends(exigir_rol("administrador"))],
+)
+def actualizar_estado_plan(
+    plan_id: int,
+    datos: PlanEstadoUpdate,
+    db: Session = Depends(get_db),
+):
+    plan = db.query(models.PlanModel).filter(models.PlanModel.id == plan_id).first()
+    if not plan:
+        raise HTTPException(status_code=404, detail="El plan no existe.")
+
+    plan.activo = datos.activo
+    db.commit()
+    db.refresh(plan)
+    return plan
 
 
 @router.put(

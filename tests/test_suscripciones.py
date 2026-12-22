@@ -467,3 +467,50 @@ def test_alumno_solo_ve_sus_obligaciones(client, auth_headers):
     obligaciones = client.get("/portal/mis-obligaciones", headers=alumno_headers)
     assert obligaciones.status_code == 200
     assert [item["alumno_id"] for item in obligaciones.json()] == [alumno["id"]]
+
+
+def test_plan_se_puede_desactivar_y_activar_y_no_asignar_inactivo(
+    client, auth_headers
+):
+    alumno = client.post(
+        "/alumnos/",
+        json={
+            "documento": "55550006",
+            "nombre_completo": "Deportista plan activo",
+            "categoria": "Juvenil",
+        },
+        headers=auth_headers,
+    ).json()
+    plan = client.post(
+        "/planes/",
+        json={"nombre": "Plan alterno", "precio": 50000, "duracion_dias": 30},
+        headers=auth_headers,
+    ).json()
+
+    desactivado = client.patch(
+        f"/planes/{plan['id']}/estado",
+        json={"activo": False},
+        headers=auth_headers,
+    )
+    assert desactivado.status_code == 200
+    assert desactivado.json()["activo"] is False
+
+    nueva_membresia = client.post(
+        "/suscripciones/",
+        json={
+            "alumno_id": alumno["id"],
+            "plan_id": plan["id"],
+            "fecha_inicio": date.today().isoformat(),
+            "fecha_fin": (date.today() + timedelta(days=30)).isoformat(),
+        },
+        headers=auth_headers,
+    )
+    assert nueva_membresia.status_code == 409
+
+    activado = client.patch(
+        f"/planes/{plan['id']}/estado",
+        json={"activo": True},
+        headers=auth_headers,
+    )
+    assert activado.status_code == 200
+    assert activado.json()["activo"] is True

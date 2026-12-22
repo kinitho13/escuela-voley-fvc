@@ -916,8 +916,9 @@ function elegirAlumno(){
 function cobrar(id){
   const a=S.al.find(x=>x.id==id),s=ultSu(id);if(!a)return;
   if(!s){
-    if(!S.pl.length)return alert('Primero crea un plan en la página Planes.');
-    const d=F('Nueva membresía · '+nom(a),[{n:'plan',l:'Plan',o:opts(S.pl,planTxt)},{n:'monto',l:'Monto cobrado',t:'number'},...metodo(),{n:'desde',l:'Membresía desde',t:'date',v:hoy()},{n:'corte_dia',l:'Fecha de corte mensual',o:[['1','Día 1 de cada mes'],['15','Día 15 de cada mes']]}],async v=>{
+    const planesActivos=S.pl.filter(item=>item.activo!==false);
+    if(!planesActivos.length)return alert('Primero crea o activa un plan en la página Planes.');
+    const d=F('Nueva membresía · '+nom(a),[{n:'plan',l:'Plan',o:opts(planesActivos,planTxt)},{n:'monto',l:'Monto cobrado',t:'number'},...metodo(),{n:'desde',l:'Membresía desde',t:'date',v:hoy()},{n:'corte_dia',l:'Fecha de corte mensual',o:[['1','Día 1 de cada mes'],['15','Día 15 de cada mes']]}],async v=>{
       const n=await post('su',{alumno_id:id,plan_id:+v.plan,fecha_inicio:v.desde,fecha_fin:fechaFinConCorte(v.desde,g(plan(v.plan),'duracion_dias')||30,+v.corte_dia),corte_dia:+v.corte_dia});
       await pagar(n.id,v);
     });
@@ -1196,6 +1197,21 @@ function editarHorasTrabajadas(id){
 async function eliminarPlan(id){
   if(!confirm('¿Eliminar este plan? Solo se puede si ninguna membresía lo usa.'))return;
   try{w();await api(RUTAS.pl+id,'DELETE');await load();render()}catch(x){alert('No se pudo eliminar: '+x.message)}
+}
+async function cambiarEstadoPlan(id,activo){
+  const seleccionado=S.pl.find(item=>item.id===id);
+  if(!seleccionado)return;
+  const accion=activo?'activar':'desactivar';
+  const aclaracion=activo?'':' Las membresías existentes no se modificarán.';
+  if(!confirm(`¿Deseas ${accion} el plan "${g(seleccionado,'nombre')}"?${aclaracion}`))return;
+  try{
+    w();
+    await api(`${RUTAS.pl}${id}/estado`,'PATCH',{activo});
+    await load();
+    render();
+  }catch(error){
+    alert(`No se pudo ${accion} el plan: ${error.message}`);
+  }
 }
 
 const limpia=b=>Object.fromEntries(Object.entries(b).filter(([,x])=>x!==''&&x!==undefined));
@@ -1975,7 +1991,7 @@ asistencia(){
 planes(){
   const administrador=S.me.rol==='administrador';
   return`<div class="top"><div><h1>Planes</h1><p class="sub">Mensualidades que ofrece la escuela</p></div>${administrador?'<button class="btn" onclick="nuevoPlan()">+ Nuevo plan</button>':''}</div>
-  <div class="card">${S.pl.length?S.pl.map(p=>`<div class="r"><div>${g(p,'nombre')}<small>${g(p,'duracion_dias')||30} días${g(p,'descripcion')?' · '+g(p,'descripcion'):''}</small></div><div><b>${$$(g(p,'precio'))}</b>${administrador?` <button class="btn sec" onclick="editarPlan(${p.id})">Editar</button> <button class="btn sec" onclick="eliminarPlan(${p.id})">Eliminar</button>`:''}</div></div>`).join(''):'<p class="empty">Crea tu primer plan, por ejemplo “Mensual 2 días”.</p>'}</div>`;
+  <div class="card">${S.pl.length?S.pl.map(p=>`<div class="r"><div><b>${g(p,'nombre')}</b> <span class="p ${p.activo===false?'e':'ok'}">${p.activo===false?'Inactivo':'Activo'}</span><small>${g(p,'duracion_dias')||30} días${g(p,'descripcion')?' · '+g(p,'descripcion'):''}</small></div><div><b>${$$(g(p,'precio'))}</b>${administrador?` <button class="btn sec" onclick="editarPlan(${p.id})">Editar</button> <button class="btn sec" onclick="cambiarEstadoPlan(${p.id},${p.activo===false})">${p.activo===false?'Activar':'Desactivar'}</button> <button class="btn sec" onclick="eliminarPlan(${p.id})">Eliminar</button>`:''}</div></div>`).join(''):'<p class="empty">Crea tu primer plan, por ejemplo “Mensual 2 días”.</p>'}</div>`;
 },
 pagos(){
   const administrador=S.me.rol==='administrador';
@@ -2125,6 +2141,7 @@ Object.assign(window,{
   editarAlumno,
   editarPlan,
   elegirAlumno,
+  cambiarEstadoPlan,
   eliminarPlan,
   estadoAlumno,
   eliminarDeportista,
