@@ -6,6 +6,11 @@ body{font:15px/1.45 "Avenir Next","Segoe UI",system-ui,sans-serif;background:var
 .top-progress::after{content:"";display:block;width:38%;height:100%;background:linear-gradient(90deg,var(--y),#fff,var(--b));transform:translateX(-110%);opacity:0}
 .top-progress.is-active::after{opacity:1;animation:progress-sweep 1.1s ease-in-out infinite}
 @keyframes progress-sweep{to{transform:translateX(360%)}}
+.import-progress{padding:14px;border:1px solid var(--l);border-radius:10px;background:var(--c)}
+.import-progress[hidden]{display:none}
+.import-progress-heading{display:flex;justify-content:space-between;gap:12px;margin-bottom:8px}
+.import-progress progress{display:block;width:100%;height:12px;accent-color:var(--b)}
+.import-progress small{display:block;margin-top:7px;color:var(--m)}
 aside{display:none;position:fixed;inset:0 auto 0 0;width:240px;background:var(--ink);padding:24px 14px;flex-direction:column;gap:2px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .logo{color:#fff;font-size:24px;font-weight:800;letter-spacing:-.5px;padding:0 10px}
 .logo small{display:block;font-size:12px;font-weight:500;color:#9fb3c5;letter-spacing:0;margin-bottom:22px}

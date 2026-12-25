@@ -382,27 +382,95 @@ function importarDeportistas(){
     <button class="btn sec" type="button" onclick="descargarPlantillaDeportistas()">Descargar plantilla</button>
     <label class="file-field">Archivo Excel<input name="archivo" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label>
     <p class="sub">Límite: 5 MB y 2.000 filas. Puedes dejar vacías las columnas de correo. El correo del deportista debe ser único; un correo de acudiente compartido vincula las fichas a la misma cuenta. Las filas inválidas o duplicadas se informarán.</p>
+    <section id="importacion-progreso" class="import-progress" aria-live="polite" hidden>
+      <div class="import-progress-heading"><b id="importacion-etapa">Preparando archivo...</b><span id="importacion-porcentaje">0%</span></div>
+      <progress id="importacion-barra" max="100" value="0"></progress>
+      <small id="importacion-contador" class="sub"></small>
+    </section>
     <p id="importar-deportistas-error" class="form-message" role="alert"></p>
     <div class="f"><button class="btn sec" type="button" id="cancelar-importar-deportistas">Cancelar</button><button class="btn" type="submit">Importar</button></div>
   </form>`
   d.showModal()
   const form=d.querySelector('#form-importar-deportistas')
   d.querySelector('#cancelar-importar-deportistas').onclick=()=>d.close()
+  const actualizarProgreso=(porcentaje,etapa,contador='')=>{
+    const panel=d.querySelector('#importacion-progreso')
+    if(!panel)return
+    const valor=Math.max(0,Math.min(100,Math.round(porcentaje)))
+    panel.hidden=false
+    d.querySelector('#importacion-barra').value=valor
+    d.querySelector('#importacion-porcentaje').textContent=`${valor}%`
+    d.querySelector('#importacion-etapa').textContent=etapa
+    d.querySelector('#importacion-contador').textContent=contador
+  }
+  const esperar=milisegundos=>new Promise(resolve=>setTimeout(resolve,milisegundos))
+  const enviarArchivo=onProgress=>new Promise((resolve,reject)=>{
+    const solicitud=new XMLHttpRequest()
+    solicitud.open('POST','/alumnos/importar-excel')
+    if(tok())solicitud.setRequestHeader('Authorization','Bearer '+tok())
+    solicitud.upload.onprogress=evento=>{
+      if(evento.lengthComputable)onProgress(evento.loaded/evento.total)
+    }
+    solicitud.onload=()=>{
+      let body={}
+      try{body=JSON.parse(solicitud.responseText)}catch{}
+      if(solicitud.status>=200&&solicitud.status<300)resolve(body)
+      else reject(new Error(
+        body.detail
+        ||([502,504].includes(solicitud.status)
+          ?'El servidor interrumpió la recepción del archivo antes de iniciar el trabajo. Intenta nuevamente.'
+          :`Error ${solicitud.status}`),
+      ))
+    }
+    solicitud.onerror=()=>reject(new Error('Se perdió la conexión mientras se enviaba el archivo.'))
+    solicitud.send(new FormData(form))
+  })
   form.onsubmit=async event=>{
     event.preventDefault()
     const submit=form.querySelector('[type="submit"]')
+    const cancelar=d.querySelector('#cancelar-importar-deportistas')
     const error=d.querySelector('#importar-deportistas-error')
     submit.disabled=true
+    cancelar.disabled=true
     error.textContent=''
     try{
       w()
-      const response=await fetch('/alumnos/importar-excel',{
-        method:'POST',
-        headers:tok()?{Authorization:'Bearer '+tok()}:{},
-        body:new FormData(form),
+      actualizarProgreso(0,'Subiendo archivo...')
+      const trabajo=await enviarArchivo(fraccion=>{
+        actualizarProgreso(fraccion*20,`Subiendo archivo · ${Math.round(fraccion*100)}%`)
       })
-      const body=await response.json().catch(()=>({}))
-      if(!response.ok)throw new Error(body.detail||'Error '+response.status)
+      actualizarProgreso(20,'Archivo recibido. Iniciando importación...')
+      let estado
+      let erroresConsulta=0
+      do{
+        try{
+          estado=await api(`/alumnos/importar-excel/${trabajo.id}`)
+          erroresConsulta=0
+        }catch(errorConsulta){
+          erroresConsulta++
+          if(erroresConsulta>=5)throw errorConsulta
+          await esperar(1000)
+          continue
+        }
+        actualizarProgreso(
+          20+estado.progreso*0.8,
+          estado.etapa,
+          estado.total_filas
+            ? estado.etapa==='Validando filas del archivo'
+              ? `${estado.filas_procesadas} de ${estado.total_filas} filas revisadas`
+              : `${estado.deportistas_importados} deportistas importados de ${estado.total_filas} filas`
+            : '',
+        )
+        if(['Completada','Error'].includes(estado.estado))break
+        await esperar(800)
+      }while(true)
+      if(estado.estado==='Error'){
+        const parcial=estado.deportistas_importados
+          ?` Se alcanzaron a guardar ${estado.deportistas_importados} deportistas antes del error; si reintentas, las fichas existentes se omitirán.`
+          :''
+        throw new Error((estado.detalle_error||'La importación no pudo completarse.')+parcial)
+      }
+      const body=estado.resultado||{}
       await load()
       d.close()
       render()
@@ -416,6 +484,7 @@ function importarDeportistas(){
       if(errorImportacion!==0)error.textContent='No se pudo importar el archivo: '+errorImportacion.message
     }finally{
       submit.disabled=false
+      cancelar.disabled=false
     }
   }
 }

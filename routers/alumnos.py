@@ -1,6 +1,7 @@
 import logging
 import os
-from datetime import date, datetime
+import json
+from datetime import date, datetime, timezone
 from io import BytesIO
 from pathlib import Path
 from unicodedata import combining, normalize
@@ -8,14 +9,14 @@ from zipfile import BadZipFile
 from typing import List, Literal, Optional
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Response, UploadFile, status
 from fastapi.responses import FileResponse, StreamingResponse
 from openpyxl import Workbook, load_workbook
 from openpyxl.utils.datetime import from_excel
 from openpyxl.utils.exceptions import InvalidFileException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_serializer, field_validator
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from access_restrictions import (
     aplicar_restriccion,
@@ -35,7 +36,7 @@ from avatar_storage import (
     eliminar_avatar_supabase,
     subir_avatar_supabase,
 )
-from database import get_db
+from database import SessionLocal, get_db
 from email_service import EmailError, validar_configuracion_smtp
 from routers.auth import alumnos_accesibles, exigir_roles, get_current_user, puede_acceder_alumno
 from routers.evaluaciones import Evaluacion as EvaluacionModel
@@ -394,15 +395,17 @@ def descargar_plantilla_excel():
 
 @router.post(
     "/importar-excel",
+    status_code=status.HTTP_202_ACCEPTED,
     dependencies=[Depends(exigir_roles("administrador", "colaborador"))],
 )
 async def importar_alumnos_excel(
+    background_tasks: BackgroundTasks,
     archivo: UploadFile = File(...),
     db: Session = Depends(get_db),
+    current_user: models.UsuarioModel = Depends(get_current_user),
 ):
     if not archivo.filename or Path(archivo.filename).suffix.lower() != ".xlsx":
         raise HTTPException(status_code=400, detail="El archivo debe ser un Excel .xlsx.")
-
     contents = await archivo.read(MAX_EXCEL_SIZE + 1)
     await archivo.close()
     if len(contents) > MAX_EXCEL_SIZE:
@@ -410,6 +413,97 @@ async def importar_alumnos_excel(
     if not contents:
         raise HTTPException(status_code=400, detail="El archivo está vacío.")
 
+    trabajo = models.ImportacionDeportistasModel(
+        usuario_id=current_user.id,
+        estado="Pendiente",
+        etapa="En cola",
+    )
+    db.add(trabajo)
+    db.commit()
+    db.refresh(trabajo)
+    background_tasks.add_task(
+        _ejecutar_importacion_alumnos_excel,
+        trabajo.id,
+        contents,
+        sessionmaker(autocommit=False, autoflush=False, bind=db.get_bind()),
+    )
+    return {"id": trabajo.id, "estado": trabajo.estado}
+
+
+@router.get(
+    "/importar-excel/{importacion_id}",
+    dependencies=[Depends(exigir_roles("administrador", "colaborador"))],
+)
+def consultar_importacion_alumnos_excel(
+    importacion_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.UsuarioModel = Depends(get_current_user),
+):
+    trabajo = db.get(models.ImportacionDeportistasModel, importacion_id)
+    if not trabajo or (
+        current_user.rol != "administrador"
+        and trabajo.usuario_id != current_user.id
+    ):
+        raise HTTPException(status_code=404, detail="No se encontró la importación.")
+    resultado = json.loads(trabajo.resultado) if trabajo.resultado else None
+    return {
+        "id": trabajo.id,
+        "estado": trabajo.estado,
+        "etapa": trabajo.etapa,
+        "progreso": trabajo.progreso,
+        "total_filas": trabajo.total_filas,
+        "filas_procesadas": trabajo.filas_procesadas,
+        "deportistas_importados": trabajo.deportistas_importados,
+        "detalle_error": trabajo.detalle_error,
+        "resultado": resultado,
+    }
+
+
+def _ejecutar_importacion_alumnos_excel(
+    importacion_id: int,
+    contents: bytes,
+    session_factory=SessionLocal,
+):
+    with session_factory() as db:
+        trabajo = db.get(models.ImportacionDeportistasModel, importacion_id)
+        if not trabajo:
+            logger.error("No existe el trabajo de importación %s", importacion_id)
+            return
+        trabajo.estado = "Procesando"
+        trabajo.etapa = "Leyendo archivo"
+        trabajo.progreso = 2
+        db.commit()
+        try:
+            resultado = _procesar_importacion_alumnos_excel(contents, db, trabajo)
+            trabajo = db.get(models.ImportacionDeportistasModel, importacion_id)
+            trabajo.estado = "Completada"
+            trabajo.etapa = "Importación completada"
+            trabajo.progreso = 100
+            trabajo.resultado = json.dumps(resultado, ensure_ascii=False)
+            trabajo.finalizado_en = datetime.now(timezone.utc)
+            db.commit()
+        except Exception as error:
+            db.rollback()
+            trabajo = db.get(models.ImportacionDeportistasModel, importacion_id)
+            if trabajo:
+                detalle = (
+                    str(error.detail)
+                    if isinstance(error, HTTPException)
+                    else "Ocurrió un error al procesar la importación. El equipo puede revisar los registros."
+                )
+                trabajo.estado = "Error"
+                trabajo.etapa = "No se pudo completar"
+                trabajo.detalle_error = str(detalle)
+                trabajo.finalizado_en = datetime.now(timezone.utc)
+                db.commit()
+            logger.exception("Falló importación de deportistas trabajo_id=%s", importacion_id)
+
+
+def _procesar_importacion_alumnos_excel(
+    contents: bytes,
+    db: Session,
+    trabajo: models.ImportacionDeportistasModel,
+):
     try:
         workbook = load_workbook(BytesIO(contents), read_only=True, data_only=True)
     except (InvalidFileException, BadZipFile, OSError, ValueError) as error:
@@ -420,6 +514,10 @@ async def importar_alumnos_excel(
 
     try:
         worksheet = workbook.active
+        trabajo.total_filas = max(worksheet.max_row - 1, 0)
+        trabajo.etapa = "Validando filas del archivo"
+        trabajo.progreso = 5
+        db.commit()
         if worksheet.max_row > MAX_EXCEL_ROWS + 1:
             raise HTTPException(status_code=400, detail=f"El Excel puede contener máximo {MAX_EXCEL_ROWS} deportistas.")
         if worksheet.max_column > 20:
@@ -483,6 +581,13 @@ async def importar_alumnos_excel(
         filas_procesadas = 0
 
         for row_number, row in enumerate(worksheet.iter_rows(min_row=2, values_only=True), start=2):
+            if (row_number - 1) % 25 == 0:
+                trabajo.filas_procesadas = row_number - 1
+                trabajo.progreso = min(
+                    30,
+                    5 + int(25 * (row_number - 1) / max(trabajo.total_filas, 1)),
+                )
+                db.commit()
             if not any(value not in (None, "") for value in row):
                 continue
             filas_procesadas += 1
@@ -567,6 +672,9 @@ async def importar_alumnos_excel(
                 "email_acudiente": email_acudiente,
             })
 
+        trabajo.filas_procesadas = trabajo.total_filas
+        trabajo.progreso = 30
+        db.commit()
         if not filas_procesadas:
             raise HTTPException(status_code=400, detail="El Excel no contiene deportistas para importar.")
 
@@ -597,6 +705,10 @@ async def importar_alumnos_excel(
             except EmailError as error:
                 raise HTTPException(status_code=503, detail=str(error)) from error
 
+        trabajo.etapa = "Creando deportistas y accesos"
+        trabajo.progreso = 32
+        trabajo.filas_procesadas = 0
+        db.commit()
         acudientes_nuevos = {}
         avisos_acudientes_existentes = {}
         correos_pendientes = []
@@ -607,13 +719,22 @@ async def importar_alumnos_excel(
         fichas_sin_correo_acudiente = 0
         fichas_sin_acceso_acudiente_por_correo_compartido = 0
         try:
-            for candidato in candidatos_validos:
+            total_candidatos = len(candidatos_validos)
+            for indice, candidato in enumerate(candidatos_validos, start=1):
                 alumno = models.AlumnoModel(**preparar_alumno(candidato["alumno"]))
                 db.add(alumno)
                 db.flush()
                 if normalizar_documento_acceso(alumno.documento) in documentos_con_restriccion:
                     deportistas_importados += 1
                     accesos_restringidos += 1
+                    if indice % 10 == 0 or indice == total_candidatos:
+                        trabajo.filas_procesadas = indice
+                        trabajo.deportistas_importados = deportistas_importados
+                        trabajo.progreso = min(
+                            78,
+                            32 + int(46 * indice / max(total_candidatos, 1)),
+                        )
+                        db.commit()
                     continue
                 if candidato["email"]:
                     usuario, clave_temporal = crear_cuenta_con_acceso_temporal(
@@ -685,6 +806,14 @@ async def importar_alumnos_excel(
                 else:
                     fichas_sin_acceso_acudiente_por_correo_compartido += 1
                 deportistas_importados += 1
+                if indice % 10 == 0 or indice == total_candidatos:
+                    trabajo.filas_procesadas = indice
+                    trabajo.deportistas_importados = deportistas_importados
+                    trabajo.progreso = min(
+                        78,
+                        32 + int(46 * indice / max(total_candidatos, 1)),
+                    )
+                    db.commit()
             db.commit()
         except SQLAlchemyError:
             db.rollback()
@@ -692,6 +821,11 @@ async def importar_alumnos_excel(
 
         correos_enviados = 0
         errores_correo = []
+        trabajo.etapa = "Enviando accesos por correo"
+        trabajo.progreso = 80
+        db.commit()
+        total_notificaciones = len(correos_pendientes) + len(avisos_acudientes_existentes)
+        notificaciones_procesadas = 0
         for pendiente in correos_pendientes:
             try:
                 enviar_correo_acceso_temporal(
@@ -716,6 +850,17 @@ async def importar_alumnos_excel(
                     "correo": pendiente["usuario"].email,
                     "error": str(error),
                 })
+            notificaciones_procesadas += 1
+            trabajo.progreso = min(
+                99,
+                80 + int(19 * notificaciones_procesadas / max(total_notificaciones, 1)),
+            )
+            trabajo.etapa = (
+                f"Enviando correos ({notificaciones_procesadas}/{total_notificaciones})"
+                if total_notificaciones
+                else "Finalizando importación"
+            )
+            db.commit()
         for aviso in avisos_acudientes_existentes.values():
             try:
                 enviar_aviso_acceso_existente(aviso["usuario"], aviso["nombre"])
@@ -731,6 +876,17 @@ async def importar_alumnos_excel(
                     "correo": aviso["usuario"].email,
                     "error": str(error),
                 })
+            notificaciones_procesadas += 1
+            trabajo.progreso = min(
+                99,
+                80 + int(19 * notificaciones_procesadas / max(total_notificaciones, 1)),
+            )
+            trabajo.etapa = (
+                f"Enviando correos ({notificaciones_procesadas}/{total_notificaciones})"
+                if total_notificaciones
+                else "Finalizando importación"
+            )
+            db.commit()
         if errores_correo:
             db.commit()
 

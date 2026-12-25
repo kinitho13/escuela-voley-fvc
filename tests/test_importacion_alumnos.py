@@ -28,6 +28,58 @@ def crear_excel(filas, incluir_correos=True):
     return archivo
 
 
+def importar_excel(client, archivo, headers, nombre="estudiantes.xlsx"):
+    respuesta = client.post(
+        "/alumnos/importar-excel",
+        files={
+            "archivo": (
+                nombre,
+                archivo,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+        headers=headers,
+    )
+    assert respuesta.status_code == 202
+    trabajo = client.get(
+        f"/alumnos/importar-excel/{respuesta.json()['id']}",
+        headers=headers,
+    )
+    assert trabajo.status_code == 200
+    estado = trabajo.json()
+    assert estado["estado"] == "Completada"
+    assert estado["progreso"] == 100
+    assert estado["resultado"] is not None
+    return estado["resultado"]
+
+
+def test_importacion_larga_responde_con_trabajo_y_expone_errores_del_proceso(
+    client, auth_headers
+):
+    respuesta = client.post(
+        "/alumnos/importar-excel",
+        files={
+            "archivo": (
+                "archivo-invalido.xlsx",
+                b"no es un xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+        headers=auth_headers,
+    )
+
+    assert respuesta.status_code == 202
+    estado = client.get(
+        f"/alumnos/importar-excel/{respuesta.json()['id']}",
+        headers=auth_headers,
+    )
+    assert estado.status_code == 200
+    assert estado.json()["estado"] == "Error"
+    assert estado.json()["detalle_error"] == (
+        "No se pudo leer el Excel. Verifica que sea un archivo .xlsx válido."
+    )
+
+
 def test_importa_excel_crea_accesos_y_reporta_filas_duplicadas_o_invalidas(
     client, auth_headers, monkeypatch
 ):
@@ -62,20 +114,15 @@ def test_importa_excel_crea_accesos_y_reporta_filas_duplicadas_o_invalidas(
         ["300", None, "Infantil", None, None, None, None, "sin-nombre@example.com", "guardian300@example.com"],
         ["400", "Fecha inválida", "Infantil", 0, None, None, None, "fecha@example.com", "guardian400@example.com"],
     ])
-    response = client.post(
-        "/alumnos/importar-excel",
-        files={"archivo": ("estudiantes.xlsx", archivo, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
-        headers=auth_headers,
-    )
+    resultado = importar_excel(client, archivo, auth_headers)
 
-    assert response.status_code == 200
-    assert response.json()["importados"] == 1
-    assert response.json()["con_error"] == 2
-    assert response.json()["omitidos_duplicados"] == 2
-    assert {item["fila"] for item in response.json()["omitidos"]} == {2, 4}
-    assert response.json()["cuentas_deportistas_creadas"] == 1
-    assert response.json()["cuentas_acudientes_nuevas"] == 1
-    assert response.json()["correos_enviados"] == 2
+    assert resultado["importados"] == 1
+    assert resultado["con_error"] == 2
+    assert resultado["omitidos_duplicados"] == 2
+    assert {item["fila"] for item in resultado["omitidos"]} == {2, 4}
+    assert resultado["cuentas_deportistas_creadas"] == 1
+    assert resultado["cuentas_acudientes_nuevas"] == 1
+    assert resultado["correos_enviados"] == 2
     assert [email for email, _, _ in enviados] == ["maria@example.com", "ana@example.com"]
     alumnos = client.get("/alumnos/", headers=auth_headers).json()
     assert [alumno["documento"] for alumno in alumnos] == ["100", "200"]
@@ -137,22 +184,11 @@ def test_importa_hermanos_con_una_sola_cuenta_de_acudiente(
         ["502", "Deportista Dos", "Infantil", None, None, "Acudiente", "3001234567", "dos@example.com", "FAMILIA@example.com"],
     ])
 
-    respuesta = client.post(
-        "/alumnos/importar-excel",
-        files={
-            "archivo": (
-                "hermanos.xlsx",
-                archivo,
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            )
-        },
-        headers=auth_headers,
-    )
+    resultado = importar_excel(client, archivo, auth_headers, "hermanos.xlsx")
 
-    assert respuesta.status_code == 200
-    assert respuesta.json()["importados"] == 2
-    assert respuesta.json()["cuentas_acudientes_nuevas"] == 1
-    assert respuesta.json()["correos_enviados"] == 3
+    assert resultado["importados"] == 2
+    assert resultado["cuentas_acudientes_nuevas"] == 1
+    assert resultado["correos_enviados"] == 3
     assert enviados == ["uno@example.com", "familia@example.com", "dos@example.com"]
     usuarios = client.get("/usuarios/", headers=auth_headers).json()
     acudiente = next(item for item in usuarios if item["email"] == "familia@example.com")
@@ -175,25 +211,14 @@ def test_importa_fichas_sin_columnas_de_correo_sin_crear_accesos(
         ["801", "Deportista sin correo", "Infantil", None, None, "Acudiente sin correo", None],
     ], incluir_correos=False)
 
-    respuesta = client.post(
-        "/alumnos/importar-excel",
-        files={
-            "archivo": (
-                "sin-correos.xlsx",
-                archivo,
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            )
-        },
-        headers=auth_headers,
-    )
+    resultado = importar_excel(client, archivo, auth_headers, "sin-correos.xlsx")
 
-    assert respuesta.status_code == 200
-    assert respuesta.json()["importados"] == 1
-    assert respuesta.json()["con_error"] == 0
-    assert respuesta.json()["cuentas_deportistas_creadas"] == 0
-    assert respuesta.json()["cuentas_acudientes_nuevas"] == 0
-    assert respuesta.json()["fichas_sin_correo_deportista"] == 1
-    assert respuesta.json()["fichas_sin_correo_acudiente"] == 1
+    assert resultado["importados"] == 1
+    assert resultado["con_error"] == 0
+    assert resultado["cuentas_deportistas_creadas"] == 0
+    assert resultado["cuentas_acudientes_nuevas"] == 0
+    assert resultado["fichas_sin_correo_deportista"] == 1
+    assert resultado["fichas_sin_correo_acudiente"] == 1
     assert client.get("/alumnos/", headers=auth_headers).json()[0]["documento"] == "801"
     usuarios = client.get("/usuarios/", headers=auth_headers).json()
     assert [item["email"] for item in usuarios if item["rol"] != "administrador"] == []
@@ -214,20 +239,7 @@ def test_importa_ficha_y_crea_acceso_solo_para_quien_tiene_correo(
         ["812", "Sin correo del acudiente", "Infantil", None, None, "Acudiente", None, "deportista812@example.com", None],
     ])
 
-    respuesta = client.post(
-        "/alumnos/importar-excel",
-        files={
-            "archivo": (
-                "correos-parciales.xlsx",
-                archivo,
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            )
-        },
-        headers=auth_headers,
-    )
-
-    assert respuesta.status_code == 200
-    datos = respuesta.json()
+    datos = importar_excel(client, archivo, auth_headers, "correos-parciales.xlsx")
     assert datos["importados"] == 2
     assert datos["cuentas_deportistas_creadas"] == 1
     assert datos["cuentas_acudientes_nuevas"] == 1
@@ -264,20 +276,7 @@ def test_si_deportista_y_acudiente_comparten_correo_crea_solo_acceso_deportista(
          "Adulto@example.com", "adulto@example.com"],
     ])
 
-    respuesta = client.post(
-        "/alumnos/importar-excel",
-        files={
-            "archivo": (
-                "adulto.xlsx",
-                archivo,
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            )
-        },
-        headers=auth_headers,
-    )
-
-    assert respuesta.status_code == 200
-    datos = respuesta.json()
+    datos = importar_excel(client, archivo, auth_headers, "adulto.xlsx")
     assert datos["importados"] == 1
     assert datos["con_error"] == 0
     assert datos["cuentas_deportistas_creadas"] == 1
@@ -315,24 +314,13 @@ def test_importa_ficha_restringida_sin_crear_accesos_ni_enviar_correos(
     archivo = crear_excel([
         ["70.123.456", "Deportista restringido", "Infantil", None, None, "Acudiente", None, "deportista701@example.com", "acudiente701@example.com"],
     ])
-    respuesta = client.post(
-        "/alumnos/importar-excel",
-        files={
-            "archivo": (
-                "restringido.xlsx",
-                archivo,
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            )
-        },
-        headers=auth_headers,
-    )
+    resultado = importar_excel(client, archivo, auth_headers, "restringido.xlsx")
 
-    assert respuesta.status_code == 200
-    assert respuesta.json()["importados"] == 1
-    assert respuesta.json()["cuentas_deportistas_creadas"] == 0
-    assert respuesta.json()["cuentas_acudientes_nuevas"] == 0
-    assert respuesta.json()["accesos_restringidos"] == 1
-    assert respuesta.json()["correos_enviados"] == 0
+    assert resultado["importados"] == 1
+    assert resultado["cuentas_deportistas_creadas"] == 0
+    assert resultado["cuentas_acudientes_nuevas"] == 0
+    assert resultado["accesos_restringidos"] == 1
+    assert resultado["correos_enviados"] == 0
     assert enviados == []
     assert client.get("/alumnos/", headers=auth_headers).json()[0]["documento"] == "70.123.456"
     usuarios = client.get("/usuarios/", headers=auth_headers).json()
@@ -358,22 +346,11 @@ def test_importacion_reporta_fallos_de_correo_sin_borrar_cuentas(
         ["601", "Deportista", "Infantil", None, None, "Acudiente", None, "deportista601@example.com", "acudiente601@example.com"],
     ])
 
-    respuesta = client.post(
-        "/alumnos/importar-excel",
-        files={
-            "archivo": (
-                "fallo-correo.xlsx",
-                archivo,
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            )
-        },
-        headers=auth_headers,
-    )
+    resultado = importar_excel(client, archivo, auth_headers, "fallo-correo.xlsx")
 
-    assert respuesta.status_code == 200
-    assert respuesta.json()["importados"] == 1
-    assert respuesta.json()["correos_enviados"] == 0
-    assert len(respuesta.json()["correos_con_error"]) == 2
+    assert resultado["importados"] == 1
+    assert resultado["correos_enviados"] == 0
+    assert len(resultado["correos_con_error"]) == 2
     usuarios = client.get("/usuarios/", headers=auth_headers).json()
     assert {item["email"] for item in usuarios} >= {
         "deportista601@example.com",

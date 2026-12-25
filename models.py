@@ -378,6 +378,26 @@ class SolicitudKit(Base):
 SolicitudKitModel = SolicitudKit
 
 
+class ImportacionDeportistas(Base):
+    __tablename__ = "importaciones_deportistas"
+
+    id = Column(Integer, primary_key=True, index=True)
+    usuario_id = Column(Integer, ForeignKey("usuarios.id"), nullable=False, index=True)
+    estado = Column(String(20), nullable=False, default="Pendiente", index=True)
+    etapa = Column(String(80), nullable=False, default="En cola")
+    progreso = Column(Integer, nullable=False, default=0)
+    total_filas = Column(Integer, nullable=False, default=0)
+    filas_procesadas = Column(Integer, nullable=False, default=0)
+    deportistas_importados = Column(Integer, nullable=False, default=0)
+    detalle_error = Column(Text, nullable=True)
+    resultado = Column(Text, nullable=True)
+    creado_en = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    finalizado_en = Column(DateTime(timezone=True), nullable=True)
+
+
+ImportacionDeportistasModel = ImportacionDeportistas
+
+
 class MovimientoFinanciero(Base):
     __tablename__ = "movimientos_financieros"
 
