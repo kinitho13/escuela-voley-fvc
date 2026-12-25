@@ -51,7 +51,7 @@ const vistaApp={
   notificacionesAbiertas:false,
 };
 const opcionesPestanas={
-  kits:[['catalogo','Catálogo'],['solicitudes','Compras pendientes'],['mis-compras','Mis compras']],
+  kits:[['catalogo','Catálogo'],['solicitudes','Compras pendientes'],['seguimiento','Seguimiento'],['mis-compras','Mis compras']],
   finanzas:[['resumen','Resumen'],['ingresos','Ingresos'],['gastos','Gastos']],
   accesos:[['todos','Todos'],['entrenador','Coaches'],['alumno','Deportistas'],['acudiente','Acudientes']],
   reportes:[['consolidado','Consolidado'],['individual','Individual']],
