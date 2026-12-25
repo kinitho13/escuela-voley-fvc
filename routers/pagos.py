@@ -71,6 +71,7 @@ class ConfiguracionPagoUpdate(BaseModel):
     documento_titular: Optional[str] = Field(None, max_length=30)
     instrucciones: Optional[str] = Field(None, max_length=1000)
     enlace_wompi: Optional[str] = Field(None, max_length=255)
+    numero_pago: str = Field("3143449998", min_length=10, max_length=10, pattern=r"^3\d{9}$")
     activo: bool
 
     @field_validator("banco", "tipo_cuenta", "numero_cuenta", "titular")
@@ -112,6 +113,10 @@ class ConfiguracionPagoResponse(BaseModel):
     wompi_entorno: Optional[str] = None
     numero_pago: str = "3143449998"
     medios_electronicos: list[str] = Field(default_factory=lambda: ["NEQUI", "DAVIPLATA"])
+
+
+class NumeroPagoUpdate(BaseModel):
+    numero_pago: str = Field(..., min_length=10, max_length=10, pattern=r"^3\d{9}$")
 
 
 class SolicitudPagoResponse(BaseModel):
@@ -177,6 +182,7 @@ def _configuracion_pago(db: Session) -> dict:
             "instrucciones": None,
             "activo": False,
             "enlace_wompi": "https://checkout.wompi.co/l/VPOS_iDA50u",
+            "numero_pago": "3143449998",
             "wompi_activo": wompi["activo"],
             "wompi_entorno": wompi["entorno"],
         }
@@ -286,6 +292,25 @@ def guardar_configuracion_pago(
     return _configuracion_pago(db)
 
 
+@router.put(
+    "/configuracion/numero",
+    response_model=ConfiguracionPagoResponse,
+    dependencies=[Depends(exigir_rol("administrador"))],
+)
+def guardar_numero_pago(
+    datos: NumeroPagoUpdate,
+    db: Session = Depends(get_db),
+):
+    configuracion = db.get(models.ConfiguracionPagoModel, 1)
+    if configuracion is None:
+        configuracion = models.ConfiguracionPagoModel(id=1)
+        db.add(configuracion)
+    configuracion.numero_pago = datos.numero_pago
+    db.commit()
+    db.refresh(configuracion)
+    return _configuracion_pago(db)
+
+
 @portal_router.get("/configuracion-pago", response_model=ConfiguracionPagoResponse)
 def configuracion_pago_portal(
     db: Session = Depends(get_db),
@@ -299,12 +324,16 @@ def configuracion_pago_portal(
 @portal_router.post("/wompi/checkout")
 def crear_checkout_wompi(
     current_user: models.UsuarioModel = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     if current_user.rol not in {"alumno", "acudiente"}:
         raise HTTPException(status_code=403, detail="Solo deportistas y acudientes pueden pagar.")
     raise HTTPException(
         status_code=status.HTTP_410_GONE,
-        detail="El único medio de pago disponible es NEQUI o DAVIPLATA al 3143449998.",
+        detail=(
+            "El único medio de pago disponible es NEQUI o DAVIPLATA al "
+            f"{_configuracion_pago(db)['numero_pago']}."
+        ),
     )
 
 

@@ -6,11 +6,13 @@
 <meta name="theme-color" content="#10253a">
 <title>FVC Volleyball Club Noeud Sportif</title>
 <link rel="manifest" href="/static/manifest.webmanifest">
-<link rel="stylesheet" href="/static/css/app.css?v=20261222-4">
+<link rel="stylesheet" href="/static/css/app.css?v=20261222-6">
 </head>
 <body>
+<div id="loading-progress" class="top-progress" role="progressbar" aria-label="Cargando"></div>
 <header class="mobile-header">
   <div class="mobile-brand"><strong>FVC<span>.</span></strong><small>Volleyball Club Noeud Sportif</small></div>
+  <button id="mobile-notifications" class="mobile-action notification-button notification-trigger" type="button" aria-label="Notificaciones" onclick="alternarNotificaciones()" hidden></button>
   <a id="mobile-account" class="mobile-action" href="#cuenta" aria-label="Mi cuenta" hidden>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span>Mi cuenta</span>
   </a>
@@ -19,10 +21,11 @@
   </button>
 </header>
 <aside id="side"></aside>
+<section id="notification-panel" class="notification-panel" aria-label="Notificaciones" hidden></section>
 <main id="v"></main>
 <nav class="bn" id="bn"></nav>
 <dialog id="d"></dialog>
 <script src="/static/js/pwa.js" defer></script>
-<script type="module" src="/static/js/app.js?v=20261222-4"></script>
+<script type="module" src="/static/js/app.js?v=20261222-8"></script>
 </body>
 </html>

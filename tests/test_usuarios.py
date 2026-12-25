@@ -712,6 +712,7 @@ def test_admin_carga_y_consulta_documentos_de_coach(client, auth_headers):
         headers=auth_headers,
     )
     assert coach.status_code == 201
+    assert coach.json()["documentos_entrenador"] == []
     files = {
         "foto": ("foto.jpg", b"\xff\xd8\xfffoto", "image/jpeg"),
         "certificacion_laboral": ("certificacion.pdf", b"%PDF-1.7 certificacion", "application/pdf"),

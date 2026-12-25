@@ -14,9 +14,27 @@
     .login-brand{margin-bottom:1.5rem;text-align:center}
     .login-brand h1{margin:0;color:#10253a;font-size:1.5rem;font-weight:700;letter-spacing:-.6px}
     .login-brand p{margin:.25rem 0 0;color:#64748b;font-size:.875rem}
+    .login-logo-stage{position:relative;display:grid;width:5rem;height:5rem;margin:0 auto 1rem;place-items:center}
+    .login-brand-logo{position:relative;z-index:1;display:block;width:4rem;height:4rem;border-radius:1rem;object-fit:cover;box-shadow:0 4px 12px #10253a24;opacity:0;animation:logo-reveal .55s 1.25s ease-out forwards}
+    .login-logo-draw{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+    .login-logo-draw .goo-blobs{filter:url(#logo-goo);transform-origin:center}
+    .login-logo-draw .goo-blobs circle{fill:#f4c20d;animation:goo-arrive .7s ease-out both}
+    .login-logo-draw .goo-blobs circle:nth-child(2){animation-delay:.12s}
+    .login-logo-draw .goo-blobs circle:nth-child(3){animation-delay:.22s}
+    .login-logo-draw .draw-ring,.login-logo-draw .draw-ball{fill:none;stroke:#1f6f8b;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:300;stroke-dashoffset:300;animation:draw-mark 1s .25s ease-in-out forwards}
+    .login-logo-draw .draw-ball{stroke:#f4c20d;stroke-width:2;stroke-dasharray:190;animation-delay:.55s}
+    @keyframes draw-mark{to{stroke-dashoffset:0}}
+    @keyframes logo-reveal{to{opacity:1}}
+    @keyframes goo-arrive{0%{opacity:0;transform:scale(.15)}65%{opacity:1;transform:scale(1.18)}100%{opacity:0;transform:scale(.8)}}
+    @keyframes login-enter{from{opacity:0;transform:translateY(8px);visibility:hidden}1%{visibility:visible}to{opacity:1;transform:translateY(0);visibility:visible}}
+    .login-brand h1,.login-brand p,#form-login,#mostrar-restablecimiento{opacity:0;animation:login-enter .45s 1.55s ease-out forwards}
+    .login-brand p{animation-delay:1.68s}
+    #form-login{animation-delay:1.78s}
+    #mostrar-restablecimiento{animation-delay:1.9s}
+    .login-card.is-submitting{opacity:.85;pointer-events:none}
+    .login-card.is-submitting button[type=submit]{cursor:wait}
     .login-card input{border-color:#cbd6df;background:#f7f9fb;color:#10253a;transition:border-color .15s,box-shadow .15s}
     .login-card input:focus{border-color:#1f6f8b;outline:0;box-shadow:0 0 0 3px #1f6f8b24}
-    .login-brand-logo{display:block;width:4rem;height:4rem;margin:0 auto 1rem;border-radius:1rem;object-fit:cover;box-shadow:0 4px 12px #10253a24}
     .password-field{position:relative;display:flex;align-items:center;margin-top:.25rem}
     .password-field input{min-width:0;width:100%;margin-top:0;padding-right:3.25rem}
     .login-card .password-toggle{position:absolute;right:.35rem;display:grid;width:2.5rem;height:2.5rem;padding:0;border:0;border-radius:.625rem;background:transparent;color:#617786;place-items:center;transition:background .15s,color .15s}
@@ -29,14 +47,24 @@
     .login-card button[type=submit]:hover{filter:brightness(.92);transform:translateY(-1px)}
     #mostrar-restablecimiento,#mostrar-registro,.login-card form button[type=button]{color:#1f6f8b}
     .login-card form button[type=button]{border-radius:12px}
-    @media(min-width:640px){.login-brand-logo{width:6rem;height:6rem}}
+    @media(min-width:640px){.login-logo-stage{width:7rem;height:7rem}.login-brand-logo{width:6rem;height:6rem}}
     @media(max-height:700px){body.login-page{align-items:flex-start}}
+    @media(prefers-reduced-motion:reduce){.login-logo-draw,.login-logo-draw *,.login-brand-logo,.login-brand h1,.login-brand p,#form-login,#mostrar-restablecimiento{animation-duration:.01ms!important;animation-delay:0ms!important;animation-iteration-count:1!important}.login-brand-logo{opacity:1}}
   </style>
 </head>
 <body class="login-page min-h-screen flex items-center justify-center p-4 text-slate-800">
+  <div id="loading-progress" class="top-progress" role="progressbar" aria-label="Cargando"></div>
   <main class="login-card w-full max-w-md rounded-2xl bg-white/95 p-5 shadow-lg sm:p-8">
     <div class="login-brand">
-      <img src="/static/logo.png" alt="Logo de FVC Volleyball Club Noeud Sportif" class="login-brand-logo">
+      <div class="login-logo-stage">
+        <svg class="login-logo-draw" viewBox="0 0 100 100" aria-hidden="true" focusable="false">
+          <defs><filter id="logo-goo"><feGaussianBlur in="SourceGraphic" stdDeviation="3.2" result="blur"/><feColorMatrix in="blur" mode="matrix" values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 18 -7" result="goo"/></filter></defs>
+          <g class="goo-blobs"><circle cx="50" cy="50" r="15"/><circle cx="35" cy="52" r="8"/><circle cx="65" cy="48" r="8"/></g>
+          <circle class="draw-ring" cx="50" cy="50" r="42"/>
+          <path class="draw-ball" d="M22 48c13-3 29 1 40 13M36 17c-1 18 8 34 24 45M75 28c-12 8-20 21-21 38M25 68c14-10 32-11 50-4"/>
+        </svg>
+        <img src="/static/logo.png" alt="Logo de FVC Volleyball Club Noeud Sportif" class="login-brand-logo">
+      </div>
       <h1 class="text-2xl font-bold">FVC Volleyball Club Noeud Sportif</h1>
       <p>Ingresa para administrar el sistema</p>
     </div>
@@ -129,6 +157,11 @@
 
     document.getElementById('form-login').addEventListener('submit', async event => {
       event.preventDefault();
+      const card = document.querySelector('.login-card');
+      const button = event.currentTarget.querySelector('[type="submit"]');
+      button.disabled = true;
+      card.classList.add('is-submitting');
+      document.getElementById('loading-progress').classList.add('is-active');
       try {
         await entrar(
           document.getElementById('usuario').value.trim(),
@@ -136,6 +169,10 @@
         );
       } catch (error) {
         mostrarMensaje(error.message);
+      } finally {
+        button.disabled = false;
+        card.classList.remove('is-submitting');
+        document.getElementById('loading-progress').classList.remove('is-active');
       }
     });
 

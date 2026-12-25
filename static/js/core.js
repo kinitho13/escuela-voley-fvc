@@ -41,7 +41,7 @@ export const NAV_PAGO_MANUAL = ['configuracion-pago', 'settings', 'Config. pagos
 export const NAV_CUENTA = ['cuenta', 'user', 'Mi cuenta'];
 export const NAV_SESIONES = ['sesiones', 'calendar', 'Sesiones'];
 export const NAV_HORAS = ['horas', 'calendar', 'Horas coaches'];
-export const NAV_KITS = ['kits', 'tag', 'Kits deportivos'];
+export const NAV_KITS = ['kits', 'tag', 'Kits y accesorios'];
 export const NAV_FINANZAS = ['finanzas', 'wallet', 'Ingresos y gastos'];
 
 const iconos = {
@@ -59,6 +59,7 @@ const iconos = {
   settings: '<circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.6.9l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.6-.9l-1.7.7-1.4-2.4 1.4-1.1a7 7 0 0 1 0-1.9l-1.4-1.1 1.4-2.4 1.7.7a8 8 0 0 1 1.6-.9l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.6.9l1.7-.7 1.4 2.4-1.4 1.1a7 7 0 0 1-.1 1.8Z"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
+  bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/>',
   logout: '<path d="M10 17l5-5-5-5"/><path d="M15 12H3"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/>',
 };
 
@@ -81,10 +82,12 @@ export const S = {
   kits: [],
   mis_kits: [],
   solicitudes_kit: [],
+  seguimiento_kit: [],
   movimientos_financieros: [],
   resumen_financiero: null,
   obligaciones: [],
   solicitudes_pago: [],
+  configuracion_pago: { numero_pago: '3143449998' },
   mis_solicitudes_pago: [],
   mis_pagos: [],
   me: {},
@@ -131,27 +134,46 @@ export const w = () => {
   if (S.demo) throw new Error('Estás en modo demostración: no se guarda nada.');
 };
 
+let requestsInFlight = 0;
+let loadingTimer;
+
 export async function api(p, m = 'GET', b) {
-  const r = await fetch(p, {
-    method: m,
-    headers: { 'Content-Type': 'application/json', ...(tok() ? { Authorization: 'Bearer ' + tok() } : {}) },
-    body: b ? JSON.stringify(b) : undefined,
-  });
-  if (r.status === 401) {
-    location = '/login';
-    throw 0;
+  const progress = typeof document === 'undefined'
+    ? null
+    : document.getElementById('loading-progress');
+  requestsInFlight++;
+  if (requestsInFlight === 1 && progress) {
+    clearTimeout(loadingTimer);
+    loadingTimer = setTimeout(() => progress.classList.add('is-active'), 120);
   }
-  if (!r.ok) {
-    const j = await r.json().catch(() => ({}));
-    throw new Error(
-      typeof j.detail === 'string'
-        ? j.detail
-        : Array.isArray(j.detail)
-          ? j.detail.map(d => d.msg + ' (' + (d.loc || []).slice(1).join('.') + ')').join('; ')
-          : 'Error ' + r.status,
-    );
+  try {
+    const r = await fetch(p, {
+      method: m,
+      headers: { 'Content-Type': 'application/json', ...(tok() ? { Authorization: 'Bearer ' + tok() } : {}) },
+      body: b ? JSON.stringify(b) : undefined,
+    });
+    if (r.status === 401) {
+      location = '/login';
+      throw 0;
+    }
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      throw new Error(
+        typeof j.detail === 'string'
+          ? j.detail
+          : Array.isArray(j.detail)
+            ? j.detail.map(d => d.msg + ' (' + (d.loc || []).slice(1).join('.') + ')').join('; ')
+            : 'Error ' + r.status,
+      );
+    }
+    return r.status === 204 ? null : r.json();
+  } finally {
+    requestsInFlight--;
+    if (!requestsInFlight && progress) {
+      clearTimeout(loadingTimer);
+      progress.classList.remove('is-active');
+    }
   }
-  return r.status === 204 ? null : r.json();
 }
 
 async function todo(k) {
@@ -246,9 +268,15 @@ export async function load() {
     S.pl = finanzas ? lista(await api(RUTAS.pl)) : [];
     S.su = finanzas ? lista(await api(RUTAS.su)) : [];
     S.pa = finanzas ? lista(await api(RUTAS.pa)) : [];
+    S.configuracion_pago = finanzas
+      ? await api('/pagos/configuracion')
+      : portal ? await api('/portal/configuracion-pago') : null;
     S.usuarios = rol === 'administrador' ? lista(await api('/usuarios/')) : [];
     S.kits = lista(await api('/kits/'));
     S.solicitudes_kit = rol === 'administrador' ? lista(await api('/kits/solicitudes')) : [];
+    S.seguimiento_kit = rol === 'administrador'
+      ? lista(await api('/kits/solicitudes?estado=Todas'))
+      : [];
     S.mis_kits = portal ? lista(await api('/kits/mis-solicitudes')) : [];
     S.movimientos_financieros = rol === 'administrador' ? lista(await api('/finanzas/movimientos')) : [];
     S.resumen_financiero = rol === 'administrador' ? await api('/finanzas/resumen') : null;

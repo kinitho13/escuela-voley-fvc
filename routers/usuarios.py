@@ -426,9 +426,13 @@ def actualizar_usuario(
 
     usuario.username = datos.username
     usuario.email = datos.email
+    cambio_estado_o_rol = usuario.activo != nuevo_estado or usuario.rol != nuevo_rol
     usuario.rol = nuevo_rol
     usuario.activo = nuevo_estado
     usuario.valor_hora = datos.valor_hora if nuevo_rol == "entrenador" else 0
+    if cambio_estado_o_rol:
+        usuario.desactivado_por_mora = False
+        usuario.token_version += 1
     if datos.password:
         usuario.hashed_password = obtener_password_hash(datos.password)
         usuario.token_version += 1

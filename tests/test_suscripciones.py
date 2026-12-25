@@ -1,5 +1,8 @@
 from datetime import date, timedelta
 
+import models
+from routers import auth as auth_router
+
 
 def test_estado_de_vigencia_y_edicion_de_membresia(client, auth_headers):
     alumno = client.post(
@@ -467,6 +470,94 @@ def test_alumno_solo_ve_sus_obligaciones(client, auth_headers):
     obligaciones = client.get("/portal/mis-obligaciones", headers=alumno_headers)
     assert obligaciones.status_code == 200
     assert [item["alumno_id"] for item in obligaciones.json()] == [alumno["id"]]
+
+
+def test_suspension_por_mora_y_reactivacion_tras_pago(
+    client, auth_headers, db_session
+):
+    alumno = client.post(
+        "/alumnos/",
+        json={
+            "documento": "55550007",
+            "nombre_completo": "Deportista en mora",
+            "categoria": "Juvenil",
+        },
+        headers=auth_headers,
+    ).json()
+    plan = client.post(
+        "/planes/",
+        json={"nombre": "Plan en mora", "precio": 50000, "duracion_dias": 30},
+        headers=auth_headers,
+    ).json()
+    suscripcion = client.post(
+        "/suscripciones/",
+        json={
+            "alumno_id": alumno["id"],
+            "plan_id": plan["id"],
+            "fecha_inicio": (date.today() - timedelta(days=45)).isoformat(),
+            "fecha_fin": (date.today() + timedelta(days=1)).isoformat(),
+        },
+        headers=auth_headers,
+    ).json()
+    usuario = models.UsuarioModel(
+        username="deportista-mora",
+        email="deportista-mora@example.com",
+        hashed_password=auth_router.obtener_password_hash("clave-de-prueba"),
+        rol="alumno",
+        activo=True,
+    )
+    db_session.add(usuario)
+    db_session.flush()
+    db_session.add(models.UsuarioAlumnoModel(
+        usuario_id=usuario.id,
+        alumno_id=alumno["id"],
+    ))
+    db_session.commit()
+    login_inicial = client.post(
+        "/token",
+        data={"username": usuario.username, "password": "clave-de-prueba"},
+    )
+    assert login_inicial.status_code == 200
+    headers_deportista = {
+        "Authorization": f"Bearer {login_inicial.json()['access_token']}"
+    }
+
+    db_session.query(models.SuscripcionModel).filter_by(
+        id=suscripcion["id"]
+    ).update({"fecha_fin": date.today() - timedelta(days=15)})
+    db_session.commit()
+    consulta = client.get("/auth/me", headers=headers_deportista)
+    assert consulta.status_code == 401
+    db_session.expire_all()
+    usuario = db_session.query(models.UsuarioModel).filter_by(
+        username="deportista-mora"
+    ).one()
+    assert usuario.activo is False
+    assert usuario.desactivado_por_mora is True
+
+    pago = client.post(
+        "/pagos/",
+        json={
+            "suscripcion_id": suscripcion["id"],
+            "monto": 60000,
+            "fecha_pago": date.today().isoformat(),
+            "metodo_pago": "NEQUI",
+        },
+        headers=auth_headers,
+    )
+    assert pago.status_code == 201
+    login_reactivado = client.post(
+        "/token",
+        data={"username": "deportista-mora", "password": "clave-de-prueba"},
+    )
+    assert login_reactivado.status_code == 200
+    db_session.expire_all()
+    usuario = db_session.query(models.UsuarioModel).filter_by(
+        username="deportista-mora"
+    ).one()
+    assert usuario.activo is True
+    assert usuario.desactivado_por_mora is False
+    assert client.get("/auth/me", headers=headers_deportista).status_code == 401
 
 
 def test_plan_se_puede_desactivar_y_activar_y_no_asignar_inactivo(

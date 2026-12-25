@@ -26,7 +26,7 @@ import {
   SK,
   tok,
   w,
-} from './core.js?v=20261222-2';
+} from './core.js?v=20261222-5';
 
 const cats=()=>[...new Set([...CATS,...S.al.map(a=>g(a,'categoria')).filter(Boolean)])];
 const TIPOS_DOCUMENTO_DEPORTISTA=[
@@ -46,6 +46,25 @@ const filtros={
 };
 const evaluacionPorAlumno=new Map();
 const asistenciasExpandido=new Set();
+const vistaApp={
+  pestañas:{kits:'catalogo',finanzas:'resumen',accesos:'todos',reportes:'consolidado'},
+  notificacionesAbiertas:false,
+};
+const opcionesPestanas={
+  kits:[['catalogo','Catálogo'],['solicitudes','Compras pendientes'],['mis-compras','Mis compras']],
+  finanzas:[['resumen','Resumen'],['ingresos','Ingresos'],['gastos','Gastos']],
+  accesos:[['todos','Todos'],['entrenador','Coaches'],['alumno','Deportistas'],['acudiente','Acudientes']],
+  reportes:[['consolidado','Consolidado'],['individual','Individual']],
+};
+function seleccionarPestana(modulo,pestana){
+  if(!opcionesPestanas[modulo]?.some(([id])=>id===pestana))return;
+  vistaApp.pestañas[modulo]=pestana;
+  render();
+}
+function pestanasModulo(modulo,opciones=opcionesPestanas[modulo]){
+  const activa=vistaApp.pestañas[modulo];
+  return`<div class="module-tabs" role="tablist" aria-label="Secciones del módulo">${opciones.map(([id,label])=>`<button type="button" role="tab" aria-selected="${id===activa}" onclick="seleccionarPestana('${modulo}','${id}')">${label}</button>`).join('')}</div>`;
+}
 function cambiarFiltro(grupo,campo,valor){
   filtros[grupo][campo]=valor;
   const activo=document.activeElement;
@@ -117,11 +136,31 @@ async function cargarAvatarPrivado(img){
     console.warn('No se pudo cargar un avatar privado.',error);
   }
 }
-function liberarAvatarPrivado(elemento){
+async function cargarImagenKitPrivada(img){
+  if(img.dataset.productImageLoaded||!tok())return;
+  const url=new URL(img.dataset.productImageUrl,location.origin);
+  if(url.origin!==location.origin||!url.pathname.startsWith('/kits/productos/'))return;
+  img.dataset.productImageLoaded='true';
+  try{
+    const respuesta=await fetch(url,{headers:{Authorization:'Bearer '+tok()},cache:'no-store'});
+    if(respuesta.status===401){salir();return}
+    if(!respuesta.ok)throw new Error('HTTP '+respuesta.status);
+    const imagen=await respuesta.blob();
+    if(!imagen.type.startsWith('image/'))throw new Error('La respuesta no es una imagen.');
+    if(!img.isConnected)return;
+    img.dataset.objectUrl=URL.createObjectURL(imagen);
+    img.src=img.dataset.objectUrl;
+    img.hidden=false;
+    img.parentElement.classList.add('loaded');
+  }catch(error){
+    console.warn('No se pudo cargar la imagen del producto.',error);
+  }
+}
+function liberarImagenPrivada(elemento){
   if(!(elemento instanceof Element))return;
   const imagenes=[
-    ...(elemento.matches('img[data-avatar-url]')?[elemento]:[]),
-    ...elemento.querySelectorAll('img[data-avatar-url]'),
+    ...(elemento.matches('img[data-object-url]')?[elemento]:[]),
+    ...elemento.querySelectorAll('img[data-object-url]'),
   ];
   for(const img of imagenes){
     if(img.dataset.objectUrl)URL.revokeObjectURL(img.dataset.objectUrl);
@@ -129,11 +168,13 @@ function liberarAvatarPrivado(elemento){
 }
 new MutationObserver(cambios=>{
   for(const cambio of cambios){
-    cambio.removedNodes.forEach(liberarAvatarPrivado);
+    cambio.removedNodes.forEach(liberarImagenPrivada);
     for(const nodo of cambio.addedNodes){
       if(!(nodo instanceof Element))continue;
       if(nodo.matches('img[data-avatar-url]'))cargarAvatarPrivado(nodo);
+      if(nodo.matches('img[data-product-image-url]'))cargarImagenKitPrivada(nodo);
       nodo.querySelectorAll('img[data-avatar-url]').forEach(cargarAvatarPrivado);
+      nodo.querySelectorAll('img[data-product-image-url]').forEach(cargarImagenKitPrivada);
     }
   }
 }).observe(document.body,{childList:true,subtree:true});
@@ -239,6 +280,20 @@ function nuevaSesion(){
       render();
     }catch(error){alert('No se pudieron crear las sesiones: '+error.message)}
   };
+}
+function editarNumeroPago(){
+  F('Editar número receptor',[{
+    n:'numero_pago',
+    l:'Número móvil NEQUI / DAVIPLATA (10 dígitos, comienza por 3)',
+    t:'tel',
+    v:numeroPago(),
+    x:'inputmode="numeric" maxlength="10" pattern="3[0-9]{9}"',
+  }],async valores=>{
+    await api('/pagos/configuracion/numero','PUT',{
+      numero_pago:valores.numero_pago.trim(),
+    });
+    await load();
+  });
 }
 function editarSesion(id){
   const sesion=S.sesiones.find(item=>item.id===id);
@@ -386,6 +441,21 @@ function editarPlan(id){
     '<p class="sub">El precio y la duración nuevos aplican solo a membresías nuevas. Las ya creadas y sus renovaciones conservan sus condiciones.</p>',
   );
 }
+function clonarPlan(id){
+  const seleccionado=S.pl.find(item=>item.id===id);
+  if(!seleccionado)return;
+  F('Clonar plan',[
+    {n:'nombre',l:'Nombre del nuevo plan',v:`${g(seleccionado,'nombre')} (copia)`},
+    {n:'descripcion',l:'Descripción (opcional)',v:g(seleccionado,'descripcion')||'',r:0},
+    {n:'precio',l:'Precio',t:'number',v:precio(seleccionado),x:'min=0 step=0.01'},
+    {n:'duracion_dias',l:'Duración en días',t:'number',v:g(seleccionado,'duracion_dias'),x:'min=1 step=1'},
+  ],valores=>post('pl',{
+    nombre:valores.nombre.trim(),
+    descripcion:valores.descripcion.trim()||null,
+    precio:Number(valores.precio),
+    duracion_dias:Number(valores.duracion_dias),
+  }));
+}
 function siguienteCorte(fecha,dia,inclusivo=true){
   const [anio,mes,valorDia]=fecha.split('-').map(Number);
   let candidato=new Date(anio,mes-1,dia,12);
@@ -454,17 +524,17 @@ function nuevoAcceso(){
     ['acudiente','Acudiente'],
   ];
   d.innerHTML=`<form id="form-acceso"><h3>Crear acceso</h3>
-    <label>Tipo de cuenta<select name="rol" id="acceso-rol">${roles.map(([id,nombre])=>`<option value="${id}">${nombre}</option>`).join('')}</select><small>Al elegir Coach aparecerán los campos para cargar su foto, certificación, tarjeta y documento.</small></label>
+    <label>Tipo de cuenta<select name="rol" id="acceso-rol">${roles.map(([id,nombre])=>`<option value="${id}">${nombre}</option>`).join('')}</select><small>Al elegir Coach aparecerán los campos para cargar su documentación, ahora o después.</small></label>
     <label>Nombre de usuario<input name="username" required maxlength="50" autocomplete="off"></label>
     <label>Correo electrónico<input name="email" type="email" required maxlength="100"></label>
     <label>Contraseña inicial<input name="password" type="password" required minlength="8" maxlength="1024" autocomplete="new-password"></label>
     <label id="campo-valor-hora" hidden>Valor hora del coach COP<input name="valor_hora" type="number" min="0" step="100" value="0"></label>
-    <fieldset id="documentos-coach" class="link-fieldset" hidden><legend>Documentación obligatoria del coach</legend>
+    <fieldset id="documentos-coach" class="link-fieldset" hidden><legend>Documentación opcional del coach</legend>
       <label>Foto<input name="foto" type="file" accept="image/jpeg,image/png"></label>
       <label>Certificación laboral<input name="certificacion_laboral" type="file" accept="application/pdf,image/jpeg,image/png"></label>
       <label>Tarjeta de entrenador<input name="tarjeta_entrenador" type="file" accept="application/pdf,image/jpeg,image/png"></label>
       <label>Copia del documento<input name="documento_identidad" type="file" accept="application/pdf,image/jpeg,image/png"></label>
-      <small>JPG/PNG para la foto; cada documento admite PDF, JPG o PNG, máximo 5 MB.</small>
+      <small>Puedes crear el acceso sin documentos y cargarlos después desde Accesos. JPG/PNG para la foto; cada archivo admite PDF, JPG o PNG y hasta 5 MB.</small>
     </fieldset>
     <fieldset id="alumnos-vinculados" class="link-fieldset" hidden><legend>Vincular deportistas ya registrados</legend>
       <div id="acceso-alumnos" class="check-list"></div>
@@ -502,9 +572,6 @@ function nuevoAcceso(){
     documentosCoach.hidden=rol.value!=='entrenador';
     campoValorHora.hidden=rol.value!=='entrenador';
     form.elements.valor_hora.required=rol.value==='entrenador';
-    for(const input of documentosCoach.querySelectorAll('input[type="file"]')){
-      input.required=rol.value==='entrenador';
-    }
     lista.innerHTML=alumnos.map(a=>`<label class="check-option"><input type="${rol.value==='acudiente'?'checkbox':'radio'}" name="alumno_ids" value="${a.id}" ${seleccionados.has(String(a.id))?'checked':''}><span><b>${nom(a)}</b><small>${g(a,'categoria')}</small></span></label>`).join('');
     d.querySelector('#sin-deportistas').hidden=alumnos.length>0;
     if(rol.value!=='acudiente')checkboxNuevo.checked=false;
@@ -564,19 +631,23 @@ function nuevoAcceso(){
       rol.disabled=true;
       if(rol.value==='entrenador'){
         const documentos=new FormData();
+        let cantidadDocumentos=0;
         for(const tipo of ['foto','certificacion_laboral','tarjeta_entrenador','documento_identidad']){
           const archivo=form.elements[tipo].files[0];
-          if(!archivo)throw new Error('Falta cargar el documento obligatorio «'+tipo.replaceAll('_',' ')+'».');
+          if(!archivo)continue;
           if(archivo.size>5*1024*1024)throw new Error('El archivo «'+archivo.name+'» supera 5 MB.');
           documentos.append(tipo,archivo);
+          cantidadDocumentos++;
         }
-        const respuesta=await fetch(`/usuarios/${creado.id}/documentos-entrenador`,{
-          method:'POST',
-          headers:tok()?{Authorization:'Bearer '+tok()}:{},
-          body:documentos,
-        });
-        const body=await respuesta.json().catch(()=>({}));
-        if(!respuesta.ok)throw new Error(body.detail||'No se pudieron guardar los documentos.');
+        if(cantidadDocumentos){
+          const respuesta=await fetch(`/usuarios/${creado.id}/documentos-entrenador`,{
+            method:'POST',
+            headers:tok()?{Authorization:'Bearer '+tok()}:{},
+            body:documentos,
+          });
+          const body=await respuesta.json().catch(()=>({}));
+          if(!respuesta.ok)throw new Error(body.detail||'No se pudieron guardar los documentos.');
+        }
       }
       await load();
       d.close();
@@ -1366,7 +1437,7 @@ function pagarObligacion(suscripcionId, medioPago='NEQUI'){
     <h3>Reportar pago · ${medioPago}</h3>
     <p class="sub">${g(obligacion,'alumno')} · ${g(obligacion,'plan')}</p>
     <div class="card"><b>Pago electrónico</b>
-      <p>Envía el pago por NEQUI o DAVIPLATA al número <b>3143449998</b>. Después de pagar, adjunta el soporte.</p>
+      <p>Envía el pago por NEQUI o DAVIPLATA al número <b>${esc(numeroPago())}</b>. Después de pagar, adjunta el soporte.</p>
       ${recargo?`<p>Recargo extemporáneo: <b>${$$(recargo)}</b></p>`:''}
     </div>
     <p>Saldo pendiente: <b>${$$(saldo)}</b></p>
@@ -1498,24 +1569,31 @@ async function abrirArchivoProtegido(ruta){
 const verComprobantePropio=id=>abrirArchivoProtegido(`/portal/mis-solicitudes-pago/${id}/comprobante`);
 const verReciboPortal=id=>abrirArchivoProtegido(`/portal/mis-pagos/${id}/recibo`);
 const contenidoVisibleKit=kit=>String(kit?.contenido||'').trim()
-  ?`<div class="kit-content"><b>Contenido del kit</b><p>${esc(kit.contenido.trim())}</p></div>`
-  :'<div class="kit-content"><b>Contenido por confirmar</b><p>Consulta con administración para conocer los artículos incluidos.</p></div>';
+  ?`<div class="kit-content"><b>Descripción</b><p>${esc(kit.contenido.trim())}</p></div>`
+  :'<div class="kit-content"><b>Descripción por confirmar</b><p>Consulta con administración para conocer los detalles del producto.</p></div>';
+const numeroPago=()=>S.configuracion_pago?.numero_pago||'3143449998';
+const imagenProductoKit=kit=>`<div class="kit-image-frame">${kit?.tiene_imagen
+  ?`<span class="kit-image-placeholder">Cargando imagen…</span><img data-product-image-url="/kits/productos/${kit.id}/imagen" alt="${esc(g(kit,'nombre'))}" hidden>`
+  :'<span class="kit-image-placeholder">Sin imagen</span>'}</div>`;
 function solicitarKit(alumnoId=null){
   const disponibles=(S.kits||[]).filter(kit=>kit.activo&&Number(kit.precio)>0);
-  if(!disponibles.length)return alert('Los kits todavía no están disponibles para compra.');
+  if(!disponibles.length)return alert('Los kits y accesorios todavía no están disponibles para compra.');
   if(!S.al.length)return alert('No hay deportistas vinculados a esta cuenta.');
   const alumnoSeleccionado=S.al.find(alumno=>alumno.id===Number(alumnoId))||S.al[0];
   const tipoSugerido=alumnoSeleccionado.sexo==='Masculino'?'Mas':alumnoSeleccionado.sexo==='Femenino'?'Fem':null;
-  const tipoSeleccionado=disponibles.find(kit=>kit.tipo===tipoSugerido)?.tipo;
+  const tipoSeleccionado=(disponibles.find(kit=>kit.tipo===tipoSugerido)
+    ||disponibles.find(kit=>kit.categoria_producto==='Kit')
+    ||disponibles[0]).tipo;
   const d=$('#d');
   d.innerHTML=`<form id="form-solicitud-kit" enctype="multipart/form-data">
-    <h3>Comprar kit deportivo</h3>
+    <h3>Comprar kit o accesorio</h3>
     <label>Deportista<select name="alumno_id" required>${S.al.map(a=>`<option value="${a.id}" ${a.id===alumnoSeleccionado.id?'selected':''}>${nom(a)}</option>`).join('')}</select></label>
-    <label>Kit<select name="tipo" required>${disponibles.map(kit=>`<option value="${esc(kit.tipo)}" ${kit.tipo===tipoSeleccionado?'selected':''}>${esc(kit.nombre)} · ${$$(kit.precio)}</option>`).join('')}</select></label>
+    <label>Producto<select name="tipo" required>${disponibles.map(kit=>`<option value="${esc(kit.tipo)}" ${kit.tipo===tipoSeleccionado?'selected':''}>${esc(kit.nombre)} · ${$$(kit.precio)}</option>`).join('')}</select></label>
+    <div id="imagen-kit-seleccionado">${imagenProductoKit(disponibles.find(kit=>kit.tipo===tipoSeleccionado)||disponibles[0])}</div>
     <div id="contenido-kit-seleccionado">${contenidoVisibleKit(disponibles.find(kit=>kit.tipo===tipoSeleccionado)||disponibles[0])}</div>
     <label>Talla (opcional)<input name="talla" maxlength="20" placeholder="Ej. 12, S, M, L"></label>
     <label>Medio de pago<select name="medio_pago" required><option value="NEQUI">NEQUI</option><option value="DAVIPLATA">DAVIPLATA</option></select></label>
-    <div class="card"><b>Pago electrónico</b><p>Realiza el pago al número <b>3143449998</b> y adjunta el comprobante.</p></div>
+    <div class="card"><b>Pago electrónico</b><p>Realiza el pago al número <b>${esc(numeroPago())}</b> y adjunta el comprobante.</p></div>
     <label>Referencia / número de operación<input name="referencia" maxlength="100"></label>
     <label>Comprobante PDF, PNG o JPEG (máximo 5 MB)<input name="comprobante" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" required></label>
     <p id="solicitud-kit-error" class="empty" role="alert"></p>
@@ -1525,6 +1603,7 @@ function solicitarKit(alumnoId=null){
   const form=d.querySelector('#form-solicitud-kit');
   form.elements.tipo.onchange=()=>{
     const kit=disponibles.find(item=>item.tipo===form.elements.tipo.value);
+    d.querySelector('#imagen-kit-seleccionado').innerHTML=imagenProductoKit(kit);
     d.querySelector('#contenido-kit-seleccionado').innerHTML=contenidoVisibleKit(kit);
   };
   d.querySelector('#cancelar-solicitud-kit').onclick=()=>d.close();
@@ -1554,31 +1633,115 @@ function solicitarKit(alumnoId=null){
     }
   };
 }
-function editarPrecioKit(tipo){
-  const kit=S.kits.find(item=>item.tipo===tipo);
-  if(!kit)return;
-  F('Configurar '+g(kit,'nombre'),[
-    {n:'nombre',l:'Nombre del kit',v:kit.nombre},
-    {n:'contenido',l:'Contenido del kit (artículos incluidos)',v:kit.contenido||'',x:'maxlength="1000" placeholder="Ej. camiseta, pantaloneta y medias"',r:0},
-    {n:'precio',l:'Precio',t:'number',v:kit.precio,x:'min=0 step=0.01'},
-    {n:'activo',l:'Disponibilidad',o:[['true','Disponible'],['false','No disponible']],v:String(kit.activo)},
+const productoKitDatos=valores=>({
+  nombre:valores.nombre.trim(),
+  categoria_producto:valores.categoria_producto,
+  contenido:valores.contenido.trim()||null,
+  precio:Number(valores.precio),
+  activo:valores.activo==='true',
+});
+function nuevoProductoKit(){
+  F('Agregar kit o accesorio',[
+    {n:'nombre',l:'Nombre del producto'},
+    {n:'categoria_producto',l:'Tipo de producto',o:[['Kit','Kit'],['Accesorio','Accesorio']]},
+    {n:'contenido',l:'Descripción o contenido (opcional)',r:0,x:'maxlength="1000"'},
+    {n:'precio',l:'Precio',t:'number',v:0,x:'min=0 step=0.01'},
+    {n:'activo',l:'Disponibilidad',o:[['true','Disponible'],['false','No disponible']],v:'true'},
   ],async valores=>{
-    await api(`/kits/${tipo}/precio`,'PUT',{
-      nombre:valores.nombre.trim(),
-      contenido:valores.contenido.trim(),
-      precio:Number(valores.precio),
-      activo:valores.activo==='true',
-    });
+    await api('/kits/productos','POST',productoKitDatos(valores));
     await load();
   });
 }
-async function revisarSolicitudKit(id,aprobar){
-  if(!aprobar){
-    const observacion=prompt('Motivo del rechazo:');
-    if(observacion===null)return;
-    const datos=new FormData();
-    datos.append('observacion',observacion);
+function editarProductoKit(id){
+  const kit=S.kits.find(item=>item.id===id);
+  if(!kit)return;
+  F('Editar '+g(kit,'nombre'),[
+    {n:'nombre',l:'Nombre del producto',v:kit.nombre},
+    {n:'categoria_producto',l:'Tipo de producto',o:[['Kit','Kit'],['Accesorio','Accesorio']],v:kit.categoria_producto||'Kit'},
+    {n:'contenido',l:'Descripción o contenido (opcional)',v:kit.contenido||'',r:0,x:'maxlength="1000"'},
+    {n:'precio',l:'Precio',t:'number',v:kit.precio,x:'min=0 step=0.01'},
+    {n:'activo',l:'Disponibilidad',o:[['true','Disponible'],['false','No disponible']],v:String(kit.activo)},
+  ],async valores=>{
+    await api(`/kits/productos/${id}`,'PUT',productoKitDatos(valores));
+    await load();
+  });
+}
+function editarPrecioKit(tipo){
+  const kit=S.kits.find(item=>item.tipo===tipo);
+  if(kit)editarProductoKit(kit.id);
+}
+function subirImagenProducto(id){
+  const kit=S.kits.find(item=>item.id===id);
+  if(!kit)return;
+  const d=$('#d');
+  d.innerHTML=`<form id="form-imagen-producto" enctype="multipart/form-data">
+    <h3>Imagen · ${esc(g(kit,'nombre'))}</h3>
+    ${imagenProductoKit(kit)}
+    <label>Imagen PNG, JPEG o WebP (máximo 3 MB)<input name="archivo" type="file" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" required></label>
+    <p id="imagen-producto-error" class="empty" role="alert"></p>
+    <div class="f"><button class="btn sec" type="button" id="cancelar-imagen-producto">Cancelar</button><button class="btn" type="submit">Guardar imagen</button></div>
+  </form>`;
+  d.showModal();
+  const form=d.querySelector('#form-imagen-producto');
+  d.querySelector('#cancelar-imagen-producto').onclick=()=>d.close();
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const archivo=form.elements.archivo.files[0];
+    if(!archivo)return;
+    if(archivo.size>3*1024*1024){
+      d.querySelector('#imagen-producto-error').textContent='La imagen supera el límite de 3 MB.';
+      return;
+    }
     try{
+      w();
+      const response=await fetch(`/kits/productos/${id}/imagen`,{
+        method:'POST',
+        headers:tok()?{Authorization:'Bearer '+tok()}:{},
+        body:new FormData(form),
+      });
+      const body=await response.json().catch(()=>({}));
+      if(response.status===401){salir();return}
+      if(!response.ok)throw new Error(body.detail||'Error '+response.status);
+      await load();
+      d.close();
+      render();
+    }catch(error){
+      d.querySelector('#imagen-producto-error').textContent='No se pudo guardar la imagen: '+error.message;
+    }
+  };
+}
+async function eliminarImagenProducto(id){
+  if(!confirm('¿Quitar la imagen de este producto?'))return;
+  try{
+    await api(`/kits/productos/${id}/imagen`,'DELETE');
+    await load();
+    render();
+  }catch(error){alert('No se pudo quitar la imagen: '+error.message)}
+}
+async function eliminarProductoKit(id){
+  const kit=S.kits.find(item=>item.id===id);
+  if(!kit||!confirm(`¿Eliminar "${g(kit,'nombre')}"? No se puede borrar si tiene compras registradas.`))return;
+  try{
+    await api(`/kits/productos/${id}`,'DELETE');
+    await load();
+    render();
+  }catch(error){alert('No se pudo eliminar el producto: '+error.message)}
+}
+async function revisarSolicitudKit(id,aprobar){
+  const anteriores=S.solicitudes_kit;
+  const solicitud=anteriores.find(item=>item.id===id);
+  if(!solicitud)return;
+  let observacion='';
+  if(!aprobar){
+    observacion=prompt('Motivo del rechazo:');
+    if(observacion===null)return;
+  }else if(!confirm('¿Confirmar el pago y registrar la venta del kit en ingresos?'))return;
+  S.solicitudes_kit=anteriores.filter(item=>item.id!==id);
+  render();
+  try{
+    if(!aprobar){
+      const datos=new FormData();
+      datos.append('observacion',observacion);
       const response=await fetch(`/kits/solicitudes/${id}/rechazar`,{
         method:'POST',
         headers:tok()?{Authorization:'Bearer '+tok()}:{},
@@ -1586,14 +1749,25 @@ async function revisarSolicitudKit(id,aprobar){
       });
       const body=await response.json().catch(()=>({}));
       if(!response.ok)throw new Error(body.detail||'Error '+response.status);
-    }catch(error){return alert('No se pudo rechazar la compra: '+error.message)}
-  }else{
-    if(!confirm('¿Confirmar el pago y registrar la venta del kit en ingresos?'))return;
-    try{await api(`/kits/solicitudes/${id}/aprobar`,'POST')}
-    catch(error){return alert('No se pudo aprobar la compra: '+error.message)}
+    }else{
+      await api(`/kits/solicitudes/${id}/aprobar`,'POST');
+    }
+    await load();
+    render();
+  }catch(error){
+    S.solicitudes_kit=anteriores;
+    render();
+    alert(`No se pudo ${aprobar?'aprobar':'rechazar'} la compra: ${error.message}`);
   }
-  await load();
-  render();
+}
+async function actualizarEntregaKit(id,entregado){
+  const accion=entregado?'marcar como entregado':'registrar como no entregado';
+  if(!confirm(`¿Confirmas ${accion} este pedido?`))return;
+  try{
+    await api(`/kits/solicitudes/${id}/entrega`,'PATCH',{entregado});
+    await load();
+    render();
+  }catch(error){alert(`No se pudo actualizar la entrega: ${error.message}`)}
 }
 async function actualizarPagosPortal(){
   try{await load();render()}catch(error){alert('No se pudo actualizar el historial: '+error.message)}
@@ -1619,23 +1793,33 @@ async function verComprobantePago(id){
 }
 async function aprobarSolicitudPago(id){
   if(!confirm('¿Aprobar esta solicitud? Se registrará un pago y se actualizará el saldo.'))return;
+  const anteriores=S.solicitudes_pago;
+  S.solicitudes_pago=anteriores.filter(item=>item.id!==id);
+  render();
   try{
     const resultado=await api(`/pagos/solicitudes/${id}/aprobar`,'POST');
     await load();
     render();
     if(resultado.correo_notificado===false)alert('El pago quedó aprobado, pero no se enviaron las notificaciones por correo. Revisa la configuración SMTP y los registros del servidor.');
   }catch(error){
+    S.solicitudes_pago=anteriores;
+    render();
     alert('No se pudo aprobar: '+error.message);
   }
 }
 async function rechazarSolicitudPago(id){
   const observacion=prompt('Motivo del rechazo (se compartirá con quien envió el comprobante):');
   if(observacion===null)return;
+  const anteriores=S.solicitudes_pago;
+  S.solicitudes_pago=anteriores.filter(item=>item.id!==id);
+  render();
   try{
     await api(`/pagos/solicitudes/${id}/rechazar`,'POST',{observacion});
     await load();
     render();
   }catch(error){
+    S.solicitudes_pago=anteriores;
+    render();
     alert('No se pudo rechazar: '+error.message);
   }
 }
@@ -1817,10 +2001,15 @@ inicio(){
   }
   const administrador=S.me.rol==='administrador';
   const m=hoy().slice(0,7),ing=S.pa.filter(p=>mes(p)==m).reduce((s,p)=>s+monto(p),0),pc=porCobrar();
+  const recordatorios=S.su.filter(s=>{
+    const restantes=dias(String(s.fecha_fin));
+    return Number(s.saldo_pendiente)>0&&restantes>=0&&restantes<=5;
+  }).sort((a,b)=>String(a.fecha_fin).localeCompare(String(b.fecha_fin)));
   const activos=S.al.filter(act).length;
   return`<section class="dashboard-hero"><div><p class="eyebrow">${fecha} · RESUMEN DE LA ESCUELA</p><h1>Hola, equipo FVC</h1><p>Un vistazo a la actividad y las prioridades de hoy.</p></div><div class="hero-icon">${icon('chart',30)}</div></section>
   <div class="metrics-grid"><div class="metric-card featured"><span class="metric-icon">${icon('wallet')}</span><div><span>Ingresos del mes</span><b>${$$(ing)}</b><small>Mes actual</small></div></div><div class="metric-card"><span class="metric-icon">${icon('users')}</span><div><span>Deportistas activos</span><b>${activos}</b><small>En la escuela</small></div></div><div class="metric-card"><span class="metric-icon">${icon('tag')}</span><div><span>Por cobrar</span><b>${pc.length}</b><small>Requieren seguimiento</small></div></div><div class="metric-card"><span class="metric-icon">${icon('check')}</span><div><span>Asistencia</span><b>${pctAs(S.as)}%</b><small>Registros acumulados</small></div></div></div>
   <section class="quick-actions"><a class="quick-action" href="#alumnos" onclick="setTimeout(nuevoAlumno,50)">${icon('users')}<span>Nuevo deportista</span></a>${administrador?`<button class="quick-action" onclick="elegirAlumno()">${icon('wallet')}<span>Registrar pago</span></button>`:''}<a class="quick-action" href="#asistencia">${icon('check')}<span>Tomar asistencia</span></a></section>
+  ${recordatorios.length?`<section class="card"><div class="section-heading"><div><p class="eyebrow">SEGUIMIENTO</p><h2>Recordatorios de pago · próximos 5 días</h2></div><a href="#pagos">Ver pagos</a></div>${recordatorios.slice(0,8).map(item=>{const restantes=dias(String(item.fecha_fin)),alumno=S.al.find(a=>a.id===item.alumno_id);return`<div class="r"><div><b>${alumno?nom(alumno):'Deportista'}</b><small>${g(item,'plan')} · ${restantes===0?'Vence hoy':`Vence en ${restantes} días`} · ${fechaCorta(item.fecha_fin)}</small></div><b>${$$(item.saldo_pendiente)}</b></div>`}).join('')}</section>`:''}
   <div class="dashboard-columns"><section class="card"><div class="section-heading"><div><p class="eyebrow">SEGUIMIENTO</p><h2>Por cobrar</h2></div><a href="#pagos">Ver pagos</a></div>${pc.length?pc.slice(0,5).map(x=>`<div class="r"><div><b>${nom(x.a)}</b><small>${g(x.a,'categoria')} · ${x.e[2]}</small></div><span class="p ${x.e[1]}">${x.e[0]}</span></div>`).join(''):'<p class="empty">Todos los deportistas están al día.</p>'}</section><section class="card"><div class="section-heading"><div><p class="eyebrow">COMPOSICIÓN</p><h2>Deportistas por categoría</h2></div></div>${cats().map(c=>{const n=S.al.filter(a=>act(a)&&g(a,'categoria')==c).length,t=activos||1;return bar(c,100*n/t,n)}).join('')||'<p class="empty">Aún no hay categorías registradas.</p>'}</section></div>
   ${rendBase()}`;
 },
@@ -1852,16 +2041,19 @@ portal(deportistaId,seccion='rendimiento'){
   const obligaciones=S.obligaciones.filter(item=>item.alumno_id===a.id);
   const solicitudes=S.mis_solicitudes_pago.filter(item=>item.alumno_id===a.id);
   const pagos=S.mis_pagos.filter(item=>item.alumno_id===a.id);
-  const comprasKit=S.mis_kits.filter(item=>item.alumno_id===a.id);
-  const uniformeCompleto=comprasKit.some(item=>item.estado==='Aprobada');
-  const compraEnRevision=comprasKit.some(item=>item.estado==='Pendiente');
+  const comprasKit=S.mis_kits.filter(item=>item.alumno_id===a.id&&item.categoria_producto==='Kit');
   const ultimaCompraKit=[...comprasKit].sort((x,y)=>String(y.creado_en).localeCompare(String(x.creado_en)))[0];
+  const uniformeCompleto=ultimaCompraKit?.estado==='Aprobada'&&ultimaCompraKit.entregado;
+  const compraAprobadaPendienteEntrega=ultimaCompraKit?.estado==='Aprobada'&&!ultimaCompraKit.entregado;
+  const compraEnRevision=ultimaCompraKit?.estado==='Pendiente';
   const kitsComprables=S.kits.some(item=>item.activo&&Number(item.precio)>0);
   const estadoUniforme=uniformeCompleto
-    ?['Uniforme completo','ok','Compra aprobada']
-    :compraEnRevision
-      ?['Compra en revisión','w','El soporte está pendiente de aprobación']
-      :['Pendiente de compra','e',ultimaCompraKit?.estado==='Rechazada'
+    ?['Uniforme entregado','ok','La entrega del uniforme fue confirmada']
+    :compraAprobadaPendienteEntrega
+      ?['Pago aprobado · pendiente entrega','w','El pago está aprobado; falta confirmar la entrega']
+      :compraEnRevision
+        ?['Compra en revisión','w','El soporte está pendiente de aprobación']
+        :['Pendiente de compra','e',ultimaCompraKit?.estado==='Rechazada'
         ?`Última solicitud rechazada${ultimaCompraKit.observacion_admin?': '+g(ultimaCompraKit,'observacion_admin'):''}`
         :'Aún no hay una compra aprobada'];
   const saldoTotal=obligaciones.reduce((total,item)=>total+(Number(item.saldo_pendiente)||0),0);
@@ -1884,7 +2076,7 @@ portal(deportistaId,seccion='rendimiento'){
   const detalleAsistencias=asistenciasExpandido.has(a.id)
     ?`<section class="card attendance-history" id="asistencia-detalle-${a.id}"><div class="section-heading"><div><p class="eyebrow">HISTORIAL COMPLETO</p><h2>Asistencias y faltas</h2></div></div>${asistencias.length?asistencias.map(item=>`<div class="r"><span>${fechaCorta(g(item,'fecha'))}</span><span class="p ${item.presente===false?'e':'ok'}">${item.presente===false?'No asistió':'Asistió'}</span></div>`).join(''):'<p class="empty">Aún no hay asistencias registradas.</p>'}</section>`
     :'';
-  const uniforme=`<section class="card uniform-status"><div><p class="eyebrow">UNIFORME DEPORTIVO</p><h2>${estadoUniforme[0]}</h2><p class="sub">${estadoUniforme[2]}</p>${ultimaCompraKit?`<small>Última solicitud: ${g(ultimaCompraKit,'tipo_kit')} · ${fechaCorta(String(ultimaCompraKit.creado_en).slice(0,10))}</small>`:''}</div><div><span class="p ${estadoUniforme[1]}">${estadoUniforme[0]}</span>${kitsComprables?` <button class="btn sec" onclick="solicitarKit(${a.id})">${uniformeCompleto?'Comprar otro kit':'Comprar uniforme'}</button>`:''}</div></section>`;
+  const uniforme=`<section class="card uniform-status"><div><p class="eyebrow">UNIFORME DEPORTIVO</p><h2>${estadoUniforme[0]}</h2><p class="sub">${estadoUniforme[2]}</p>${ultimaCompraKit?`<small>Última solicitud: ${g(ultimaCompraKit,'tipo_kit')} · ${fechaCorta(String(ultimaCompraKit.creado_en).slice(0,10))}</small>`:''}</div><div><span class="p ${estadoUniforme[1]}">${estadoUniforme[0]}</span>${kitsComprables?` <button class="btn sec" onclick="solicitarKit(${a.id})">${uniformeCompleto?'Comprar otro kit o accesorio':'Comprar kit o accesorio'}</button>`:''}</div></section>`;
   const rendimiento=`${tarjetaSesion}${panelRendimiento(asistencias,evaluaciones,a.id)}${detalleAsistencias}`;
   const cobros=`<div class="portal-columns ${pagos.length?'':'single'}"><section class="card"><div class="section-heading"><div><p class="eyebrow">ESTADO DE CUENTA</p><h2>Planes y pagos pendientes</h2></div></div>${obligaciones.length?`<p class="sub">Saldo pendiente: <b>${$$(saldoTotal)}</b></p>${obligaciones.map(item=>`<div class="r"><div><b>${g(item,'plan')}</b><small>${g(item,'estado_pago')} · vence ${g(item,'fecha_fin')}${Number(item.recargo_extemporaneo)>0?' · incluye recargo de '+$$(item.recargo_extemporaneo):''}</small></div><div><b>${$$(item.saldo_pendiente)}</b> <button class="btn sec" onclick="pagarObligacion(${item.suscripcion_id},'NEQUI')">NEQUI</button> <button class="btn sec" onclick="pagarObligacion(${item.suscripcion_id},'DAVIPLATA')">DAVIPLATA</button></div></div>`).join('')}`:'<p class="empty">No hay saldos pendientes.</p>'}</section>
     ${pagos.length?`<section class="card"><h2>Pagos confirmados</h2>${pagos.map(item=>`<div class="r"><div><b>${$$(item.monto)}</b><small>${g(item,'metodo_pago')} · ${g(item,'fecha_pago')} · ${g(item,'referencia')}</small></div><button class="btn sec" onclick="verReciboPortal(${item.id})">Ver recibo</button></div>`).join('')}</section>`:''}</div>
@@ -1896,16 +2088,25 @@ portal(deportistaId,seccion='rendimiento'){
 },
 kits(){
   const administrador=S.me.rol==='administrador';
+  const kitTabs=administrador
+    ?[['catalogo','Catálogo'],['solicitudes','Compras pendientes'],['seguimiento','Seguimiento']]
+    :[['catalogo','Catálogo'],['mis-compras','Mis compras']];
+  const pestanas=pestanasModulo('kits',kitTabs);
   if(administrador){
     const pendientes=S.solicitudes_kit||[];
-    return`<div class="top"><div><h1>Kits deportivos</h1><p class="sub">Catálogo, precios y soportes de compra</p></div></div>
-      <div class="card"><h2>Catálogo</h2>${(S.kits||[]).map(kit=>`<div class="r"><div><b>${g(kit,'nombre')}</b><small>${kit.activo?'Disponible':'No disponible'} · ${Number(kit.precio)>0?$$(kit.precio):'Precio sin configurar'}</small>${kit.contenido?`<small>Incluye: ${g(kit,'contenido')}</small>`:'<small>Contenido por confirmar</small>'}</div><button class="btn sec" onclick="editarPrecioKit('${esc(kit.tipo)}')">Editar kit</button></div>`).join('')}</div>
-      <div class="card"><h2>Compras pendientes (${pendientes.length})</h2>${pendientes.length?pendientes.map(item=>`<div class="r"><div><b>${g(item,'alumno')} · ${g(item,'tipo_kit')}</b><small>${$$(item.monto)} · Talla ${g(item,'talla')||'sin especificar'} · ${g(item,'medio_pago')} · ${g(item,'creado_en')}</small>${item.referencia?`<small>Referencia: ${g(item,'referencia')}</small>`:''}</div><div><button class="btn sec" onclick="abrirArchivoProtegido('/kits/solicitudes/${item.id}/comprobante')">Ver soporte</button> <button class="btn" onclick="revisarSolicitudKit(${item.id},true)">Aprobar</button> <button class="btn sec" onclick="revisarSolicitudKit(${item.id},false)">Rechazar</button></div></div>`).join(''):'<p class="empty">No hay compras pendientes de revisión.</p>'}</div>`;
+    const seguimiento=S.seguimiento_kit||[];
+    const contenido=vistaApp.pestañas.kits==='solicitudes'
+      ?`<div class="card"><h2>Compras pendientes (${pendientes.length})</h2>${pendientes.length?pendientes.map(item=>`<div class="r"><div><b>${g(item,'alumno')} · ${g(item,'tipo_kit')}</b><small>Solicitó: ${g(item,'solicitante')} (${g(item,'rol_solicitante')}) · ${$$(item.monto)} · ${g(item,'categoria_producto')||'Kit'} · Talla ${g(item,'talla')||'sin especificar'} · ${g(item,'medio_pago')} · ${g(item,'creado_en')}</small>${item.referencia?`<small>Referencia: ${g(item,'referencia')}</small>`:''}</div><div><button class="btn sec" onclick="abrirArchivoProtegido('/kits/solicitudes/${item.id}/comprobante')">Ver soporte</button> <button class="btn" onclick="revisarSolicitudKit(${item.id},true)">Aprobar</button> <button class="btn sec" onclick="revisarSolicitudKit(${item.id},false)">Rechazar</button></div></div>`).join(''):'<p class="empty">No hay compras pendientes de revisión.</p>'}</div>`
+      :vistaApp.pestañas.kits==='seguimiento'
+        ?`<div class="card"><h2>Seguimiento de compras (${seguimiento.length})</h2><p class="sub">El pago y la entrega se controlan por separado.</p>${seguimiento.length?seguimiento.map(item=>`<div class="r"><div><b>${g(item,'alumno')} · ${g(item,'tipo_kit')}</b><small>Solicitó: ${g(item,'solicitante')} (${g(item,'rol_solicitante')}) · ${g(item,'categoria_producto')||'Kit'} · Talla ${g(item,'talla')||'sin especificar'}</small><small>${$$(item.monto)} · ${g(item,'medio_pago')} · Pedido: ${g(item,'creado_en')}</small>${item.entregado?`<small>Entregado ${item.fecha_entrega?`el ${fechaCorta(String(item.fecha_entrega).slice(0,10))}`:''}${item.entregado_por?` por ${g(item,'entregado_por')}`:''}</small>`:''}</div><div><span class="p ${item.estado==='Aprobada'?'ok':item.estado==='Rechazada'?'e':'w'}">Pago: ${g(item,'estado')}</span> <span class="p ${item.entregado?'ok':item.estado==='Aprobada'?'w':'e'}">Entrega: ${item.entregado?'Entregado':item.estado==='Aprobada'?'Pendiente':'No habilitada'}</span>${item.estado==='Aprobada'?`<div class="kit-admin-actions"><button class="btn sec" onclick="actualizarEntregaKit(${item.id},${!item.entregado})">${item.entregado?'Revertir entrega':'Marcar entregado'}</button></div>`:''}</div></div>`).join(''):'<p class="empty">Aún no hay compras registradas.</p>'}</div>`
+        :`<div class="card"><div class="section-heading"><div><h2>Catálogo de productos</h2><p class="sub">Kits deportivos y accesorios disponibles en la escuela.</p></div><button class="btn" onclick="nuevoProductoKit()">+ Agregar producto</button></div>${(S.kits||[]).length?(S.kits||[]).map(kit=>`<div class="kit-admin-row">${imagenProductoKit(kit)}<div class="kit-admin-details"><b>${g(kit,'nombre')} <span class="p ${kit.activo?'ok':'e'}">${g(kit,'categoria_producto')||'Kit'} · ${kit.activo?'Disponible':'No disponible'}</span></b><small>${Number(kit.precio)>0?$$(kit.precio):'Precio sin configurar'}</small>${kit.contenido?`<small>${g(kit,'contenido')}</small>`:'<small>Sin descripción</small>'}<div class="kit-admin-actions"><button class="btn sec" onclick="editarProductoKit(${kit.id})">Editar</button><button class="btn sec" onclick="subirImagenProducto(${kit.id})">${kit.tiene_imagen?'Cambiar imagen':'Agregar imagen'}</button>${kit.tiene_imagen?`<button class="btn sec" onclick="eliminarImagenProducto(${kit.id})">Quitar imagen</button>`:''}<button class="btn danger" onclick="eliminarProductoKit(${kit.id})">Eliminar</button></div></div></div>`).join(''):'<p class="empty">Agrega el primer kit o accesorio al catálogo.</p>'}</div>`;
+    return`<div class="top"><div><h1>Kits y accesorios</h1><p class="sub">Gestiona el catálogo y valida los pagos de compras.</p></div></div>${pestanas}${contenido}`;
   }
   const disponibles=(S.kits||[]).filter(kit=>kit.activo);
-  return`<div class="top"><div><h1>Kits deportivos</h1><p class="sub">Compra y solicita el kit masculino o femenino</p></div><button class="btn" onclick="solicitarKit()">Comprar kit</button></div>
-    <div class="card"><h2>Catálogo</h2>${disponibles.length?disponibles.map(kit=>`<div class="kit-catalog-item"><div class="r"><div><b>${g(kit,'nombre')}</b><small>${Number(kit.precio)>0?$$(kit.precio):'Precio aún no configurado'}</small></div></div>${contenidoVisibleKit(kit)}</div>`).join(''):'<p class="empty">No hay kits disponibles por el momento.</p>'}</div>
-    <div class="card"><h2>Mis compras</h2>${(S.mis_kits||[]).length?S.mis_kits.map(item=>`<div class="r"><div><b>${g(item,'tipo_kit')} · ${$$(item.monto)}</b><small>${g(item,'alumno')} · Talla ${g(item,'talla')||'sin especificar'} · ${g(item,'medio_pago')} · ${g(item,'creado_en')}</small>${item.observacion_admin?`<small>Motivo: ${g(item,'observacion_admin')}</small>`:''}</div><span class="p ${item.estado==='Aprobada'?'ok':item.estado==='Rechazada'?'e':'w'}">${g(item,'estado')}</span></div>`).join(''):'<p class="empty">Aún no tienes compras solicitadas.</p>'}</div>`;
+  const contenido=vistaApp.pestañas.kits==='mis-compras'
+    ?`<div class="card"><h2>Mis compras</h2>${(S.mis_kits||[]).length?S.mis_kits.map(item=>`<div class="r"><div><b>${g(item,'tipo_kit')} · ${$$(item.monto)}</b><small>${g(item,'alumno')} · ${g(item,'categoria_producto')||'Kit'} · Talla ${g(item,'talla')||'sin especificar'} · ${g(item,'medio_pago')} · ${g(item,'creado_en')}</small><small>Solicitó: ${g(item,'solicitante')} (${g(item,'rol_solicitante')})</small>${item.entregado?`<small>Entrega confirmada${item.fecha_entrega?` el ${fechaCorta(String(item.fecha_entrega).slice(0,10))}`:''}${item.entregado_por?` por ${g(item,'entregado_por')}`:''}</small>`:''}${item.observacion_admin?`<small>Motivo: ${g(item,'observacion_admin')}</small>`:''}</div><div><span class="p ${item.estado==='Aprobada'?'ok':item.estado==='Rechazada'?'e':'w'}">Pago: ${g(item,'estado')}</span><br><span class="p ${item.entregado?'ok':item.estado==='Aprobada'?'w':'e'}">Entrega: ${item.entregado?'Entregado':item.estado==='Aprobada'?'Pendiente':'No habilitada'}</span></div></div>`).join(''):'<p class="empty">Aún no tienes compras solicitadas.</p>'}</div>`
+    :`<div class="card"><div class="section-heading"><div><h2>Catálogo</h2><p class="sub">Elige un producto para consultar su precio y comprar.</p></div><button class="btn" onclick="solicitarKit()">Comprar producto</button></div>${disponibles.length?disponibles.map(kit=>`<div class="kit-catalog-item">${imagenProductoKit(kit)}<div class="r"><div><b>${g(kit,'nombre')}</b><small>${g(kit,'categoria_producto')||'Kit'} · ${Number(kit.precio)>0?$$(kit.precio):'Precio aún no configurado'}</small></div></div>${contenidoVisibleKit(kit)}</div>`).join(''):'<p class="empty">No hay productos disponibles por el momento.</p>'}</div>`;
+  return`<div class="top"><div><h1>Kits y accesorios</h1><p class="sub">Compra productos de la escuela y adjunta tu soporte de pago.</p></div></div>${pestanas}${contenido}`;
 },
 sesiones(){
   const listaSesiones=[...S.sesiones].sort((a,b)=>new Date(a.fecha_hora)-new Date(b.fecha_hora));
@@ -1920,14 +2121,17 @@ cuenta(){
 },
 accesos(){
   const filtro=filtros.accesos;
+  const pestaña=vistaApp.pestañas.accesos;
   const lista=S.usuarios.filter(usuario=>{
     const vinculados=(usuario.alumno_ids||[]).map(id=>S.al.find(a=>a.id===id)).filter(Boolean);
     return coincide(filtro.texto,usuario.username,usuario.email,...vinculados.flatMap(a=>[nom(a),a.documento]))
+      &&(pestaña==='todos'||usuario.rol===pestaña)
       &&(!filtro.rol||usuario.rol===filtro.rol)
       &&(!filtro.estado||(filtro.estado==='activo'?usuario.activo:!usuario.activo));
   });
   const roles=[['','Todos'],...Object.entries({administrador:'Administrador',entrenador:'Coach',colaborador:'Colaborador',alumno:'Deportista',acudiente:'Acudiente'})];
   return`<div class="top"><div><h1>Accesos</h1><p class="sub">Cuentas y fichas vinculadas</p></div><button class="btn" onclick="nuevoAcceso()">+ Crear acceso</button></div>
+    ${pestanasModulo('accesos')}
     <div class="filter-grid">
       <label>Buscar<input id="filtro-accesos-texto" type="search" placeholder="Usuario, correo o deportista" value="${esc(filtro.texto)}" oninput="cambiarFiltro('accesos','texto',this.value)"></label>
       <label>Tipo de acceso<select onchange="cambiarFiltro('accesos','rol',this.value)">${opcionesFiltro(roles,filtro.rol)}</select></label>
@@ -1991,7 +2195,7 @@ asistencia(){
 planes(){
   const administrador=S.me.rol==='administrador';
   return`<div class="top"><div><h1>Planes</h1><p class="sub">Mensualidades que ofrece la escuela</p></div>${administrador?'<button class="btn" onclick="nuevoPlan()">+ Nuevo plan</button>':''}</div>
-  <div class="card">${S.pl.length?S.pl.map(p=>`<div class="r"><div><b>${g(p,'nombre')}</b> <span class="p ${p.activo===false?'e':'ok'}">${p.activo===false?'Inactivo':'Activo'}</span><small>${g(p,'duracion_dias')||30} días${g(p,'descripcion')?' · '+g(p,'descripcion'):''}</small></div><div><b>${$$(g(p,'precio'))}</b>${administrador?` <button class="btn sec" onclick="editarPlan(${p.id})">Editar</button> <button class="btn sec" onclick="cambiarEstadoPlan(${p.id},${p.activo===false})">${p.activo===false?'Activar':'Desactivar'}</button> <button class="btn sec" onclick="eliminarPlan(${p.id})">Eliminar</button>`:''}</div></div>`).join(''):'<p class="empty">Crea tu primer plan, por ejemplo “Mensual 2 días”.</p>'}</div>`;
+  <div class="card">${S.pl.length?S.pl.map(p=>`<div class="r"><div><b>${g(p,'nombre')}</b> <span class="p ${p.activo===false?'e':'ok'}">${p.activo===false?'Inactivo':'Activo'}</span><small>${g(p,'duracion_dias')||30} días${g(p,'descripcion')?' · '+g(p,'descripcion'):''}</small></div><div><b>${$$(g(p,'precio'))}</b>${administrador?` <button class="btn sec" onclick="editarPlan(${p.id})">Editar</button> <button class="btn sec" onclick="clonarPlan(${p.id})">Clonar</button> <button class="btn sec" onclick="cambiarEstadoPlan(${p.id},${p.activo===false})">${p.activo===false?'Activar':'Desactivar'}</button> <button class="btn sec" onclick="eliminarPlan(${p.id})">Eliminar</button>`:''}</div></div>`).join(''):'<p class="empty">Crea tu primer plan, por ejemplo “Mensual 2 días”.</p>'}</div>`;
 },
 pagos(){
   const administrador=S.me.rol==='administrador';
@@ -2009,7 +2213,7 @@ pagos(){
   const solicitudes=(S.solicitudes_pago||[]).filter(item=>coincide(
     filtro.texto,item.alumno,item.usuario,item.plan,item.referencia,item.medio_pago,item.monto,
   ));
-  return`<div class="top"><div><h1>Pagos</h1><p class="sub">Mensualidades y cobranza</p></div>${administrador?'<button class="btn" onclick="elegirAlumno()">+ Registrar pago</button>':''}</div>
+  return`<div class="top"><div><h1>Pagos</h1><p class="sub">Mensualidades y cobranza</p></div>${administrador?'<div class="student-actions"><button class="btn sec" onclick="editarNumeroPago()">Editar número receptor</button><button class="btn" onclick="elegirAlumno()">+ Registrar pago</button></div>':''}</div>
   <div class="filter-grid payment-filters">
     <label>Buscar<input id="filtro-pagos-texto" type="search" placeholder="Deportista, documento o referencia" value="${esc(filtro.texto)}" oninput="cambiarFiltro('pagos','texto',this.value)"></label>
     <label>Método<select onchange="cambiarFiltro('pagos','metodo',this.value)">${opcionesFiltro([['','Todos'],...METODOS.map(m=>[m,m])],filtro.metodo)}</select></label>
@@ -2023,8 +2227,8 @@ pagos(){
   <div class="card"><h2>${hayFiltroPagos?'Pagos encontrados':'Últimos pagos'} (${rec.length})</h2>${rec.length?rec.map(p=>{const a=S.al.find(x=>x.id==alDe(p));return`<div class="r"><div>${a?nom(a):'Deportista'}<small>${g(p,'metodo_pago')} · ${g(p,'fecha_pago')}</small></div><div><b>${$$(monto(p))}</b> <button class="btn sec" onclick="recibo(${p.id})">Recibo</button></div></div>`}).join(''):S.pa.length?'<p class="empty">No hay pagos que coincidan con los filtros.</p>':'<p class="empty">Todavía no hay pagos registrados.</p>'}</div>`;
 },
 'configuracion-pago'(){
-  return`<div class="top"><div><h1>Medios de pago</h1><p class="sub">Pago electrónico y verificación de soportes</p></div></div>
-    <div class="card"><h2>NEQUI o DAVIPLATA</h2><p>El cliente realiza el pago al número:</p><p class="metric-card"><b>3143449998</b></p><p class="sub">Después del pago debe adjuntar el soporte en su cuenta. La administración verifica cada comprobante antes de confirmar el pago.</p></div>`;
+  return`<div class="top"><div><h1>Medios de pago</h1><p class="sub">Pago electrónico y verificación de soportes</p></div><button class="btn" onclick="editarNumeroPago()">Editar número</button></div>
+    <div class="card"><h2>NEQUI o DAVIPLATA</h2><p>El cliente realiza el pago al número:</p><p class="metric-card"><b>${esc(numeroPago())}</b></p><p class="sub">Después del pago debe adjuntar el soporte en su cuenta. La administración verifica cada comprobante antes de confirmar el pago.</p></div>`;
 },
 horas(){
   const administrador=S.me.rol==='administrador';
@@ -2050,22 +2254,105 @@ horas(){
 finanzas(){
   const resumen=S.resumen_financiero||{ingresos:0,gastos:0,resultado_neto:0,por_categoria:[]};
   const movimientos=S.movimientos_financieros||[];
+  const tab=vistaApp.pestañas.finanzas;
+  const lista=tab==='resumen'?movimientos:movimientos.filter(item=>item.tipo===(tab==='ingresos'?'Ingreso':'Gasto'));
+  const contenidoResumen=tab==='resumen'
+    ?`<div class="metrics-grid"><div class="metric-card"><span>Ingresos</span><b>${$$(resumen.ingresos)}</b></div><div class="metric-card"><span>Gastos</span><b>${$$(resumen.gastos)}</b></div><div class="metric-card featured"><span>Resultado neto</span><b>${$$(resumen.resultado_neto)}</b></div></div>
+      <div class="card"><h2>Totales por clasificación</h2>${resumen.por_categoria.length?resumen.por_categoria.map(item=>`<div class="r"><div><b>${g(item,'categoria')}</b><small>${g(item,'tipo')}</small></div><b>${$$(item.total)}</b></div>`).join(''):'<p class="empty">Los ingresos de pagos aparecerán automáticamente y puedes registrar aquí los demás ingresos y gastos.</p>'}</div>`
+    :'';
   return`<div class="top"><div><h1>Ingresos y gastos</h1><p class="sub">Clasificación práctica · NIIF Grupo 3</p></div><button class="btn" onclick="nuevoMovimiento()">+ Registrar movimiento</button></div>
-    <div class="metrics-grid"><div class="metric-card"><span>Ingresos</span><b>${$$(resumen.ingresos)}</b></div><div class="metric-card"><span>Gastos</span><b>${$$(resumen.gastos)}</b></div><div class="metric-card featured"><span>Resultado neto</span><b>${$$(resumen.resultado_neto)}</b></div></div>
-    <div class="card"><h2>Totales por clasificación</h2>${resumen.por_categoria.length?resumen.por_categoria.map(item=>`<div class="r"><div><b>${g(item,'categoria')}</b><small>${g(item,'tipo')}</small></div><b>${$$(item.total)}</b></div>`).join(''):'<p class="empty">Los ingresos de pagos aparecerán automáticamente y puedes registrar aquí los demás ingresos y gastos.</p>'}</div>
-    <div class="card"><h2>Movimientos</h2>${movimientos.length?movimientos.map(item=>`<div class="r"><div><b>${g(item,'tipo')} · ${$$(item.monto)}</b><small>${g(item,'fecha')} · ${g(item,'categoria')} · ${g(item,'concepto')}</small>${item.referencia?`<small>Referencia: ${g(item,'referencia')}</small>`:''}</div>${!item.pago_id&&!item.solicitud_kit_id?`<button class="btn sec" onclick="eliminarMovimiento(${item.id})">Eliminar</button>`:'<span class="p ok">Automático</span>'}</div>`).join(''):'<p class="empty">Aún no hay movimientos.</p>'}</div>`;
+    ${pestanasModulo('finanzas')}${contenidoResumen}
+    <div class="card"><h2>${tab==='resumen'?'Movimientos':tab==='ingresos'?'Ingresos':'Gastos'} (${lista.length})</h2>${lista.length?lista.map(item=>`<div class="r"><div><b>${g(item,'tipo')} · ${$$(item.monto)}</b><small>${g(item,'fecha')} · ${g(item,'categoria')} · ${g(item,'concepto')}</small>${item.referencia?`<small>${g(item,'referencia')}</small>`:''}</div>${!item.pago_id&&!item.solicitud_kit_id?`<button class="btn sec" onclick="eliminarMovimiento(${item.id})">Eliminar</button>`:'<span class="p ok">Automático</span>'}</div>`).join(''):'<p class="empty">Aún no hay movimientos para esta sección.</p>'}</div>`;
 },
 reportes(){
   const ms=[...Array(6)].map((_,i)=>{const d=new Date();d.setMonth(d.getMonth()-5+i,1);return d.toISOString().slice(0,7)});
   const tot=ms.map(m=>S.pa.filter(p=>mes(p)==m).reduce((s,p)=>s+monto(p),0)),mx=Math.max(...tot,1);
   const deportistas=S.al;
-  return`<div class="top"><div><h1>Reportes</h1><p class="sub">Informes consolidados e individuales de deportistas</p></div><button class="btn" onclick="descargarReporte()">Descargar consolidado</button></div>
-  <div class="card"><h2>Reporte individual</h2>${deportistas.length?`<label>Deportista<select id="reporte-individual">${deportistas.map(item=>`<option value="${item.id}">${nom(item)} · ${g(item,'documento')}</option>`).join('')}</select></label><button class="btn" onclick="descargarReporte(document.querySelector('#reporte-individual').value)">Descargar reporte individual</button>`:'<p class="empty">No hay deportistas activos.</p>'}</div>
-  <div class="card"><h2>Ingresos de los últimos 6 meses</h2>${ms.map((m,i)=>bar(m,100*tot[i]/mx,$$(tot[i]))).join('')}</div>
-  ${S.me.rol==='administrador'&&S.resumen_financiero?`<div class="card"><h2>Resultado financiero · NIIF Grupo 3</h2><div class="r"><span>Ingresos</span><b>${$$(S.resumen_financiero.ingresos)}</b></div><div class="r"><span>Gastos</span><b>${$$(S.resumen_financiero.gastos)}</b></div><div class="r"><span>Resultado neto</span><b>${$$(S.resumen_financiero.resultado_neto)}</b></div></div>`:''}
-  <div class="card"><h2>Asistencia por categoría</h2>${cats().map(c=>{const ids=S.al.filter(a=>g(a,'categoria')==c).map(a=>a.id),v=pctAs(S.as.filter(x=>ids.includes(x.alumno_id)));return bar(c,v,v+'%')}).join('')}</div>`;
+  const individual=vistaApp.pestañas.reportes==='individual';
+  return`<div class="top"><div><h1>Reportes</h1><p class="sub">Informes consolidados e individuales de deportistas</p></div>${individual?'':`<button class="btn" onclick="descargarReporte()">Descargar consolidado</button>`}</div>
+  ${pestanasModulo('reportes')}
+  ${individual
+    ?`<div class="card"><h2>Reporte individual</h2>${deportistas.length?`<label>Deportista<select id="reporte-individual">${deportistas.map(item=>`<option value="${item.id}">${nom(item)} · ${g(item,'documento')}</option>`).join('')}</select></label><button class="btn" onclick="descargarReporte(document.querySelector('#reporte-individual').value)">Descargar reporte individual</button>`:'<p class="empty">No hay deportistas activos.</p>'}</div>`
+    :`<div class="card"><h2>Ingresos de los últimos 6 meses</h2>${ms.map((m,i)=>bar(m,100*tot[i]/mx,$$(tot[i]))).join('')}</div>
+      ${S.me.rol==='administrador'&&S.resumen_financiero?`<div class="card"><h2>Resultado financiero · NIIF Grupo 3</h2><div class="r"><span>Ingresos</span><b>${$$(S.resumen_financiero.ingresos)}</b></div><div class="r"><span>Gastos</span><b>${$$(S.resumen_financiero.gastos)}</b></div><div class="r"><span>Resultado neto</span><b>${$$(S.resumen_financiero.resultado_neto)}</b></div></div>`:''}
+      <div class="card"><h2>Asistencia por categoría</h2>${cats().map(c=>{const ids=S.al.filter(a=>g(a,'categoria')==c).map(a=>a.id),v=pctAs(S.as.filter(x=>ids.includes(x.alumno_id)));return bar(c,v,v+'%')}).join('')}</div>`}`;
 }};
 
+function listaNotificaciones(){
+  const items=[];
+  const rol=S.me.rol;
+  if(rol==='administrador'){
+    const pagos=S.solicitudes_pago||[];
+    const compras=S.solicitudes_kit||[];
+    if(pagos.length)items.push({href:'#pagos',titulo:'Pagos por revisar',detalle:'Revisa comprobantes de mensualidad.',cantidad:pagos.length});
+    if(compras.length)items.push({href:'#kits',titulo:'Compras de kits y accesorios',detalle:'Revisa los soportes de compra.',cantidad:compras.length});
+  }
+  if(['administrador','colaborador'].includes(rol)){
+    const vencimientos=S.su.filter(item=>{
+      const restante=dias(String(item.fecha_fin));
+      return Number(item.saldo_pendiente)>0&&restante>=0&&restante<=5;
+    });
+    if(vencimientos.length)items.push({
+      href:'#pagos',
+      titulo:'Pagos próximos a vencer',
+      detalle:`${vencimientos.length} saldo(s) vencen en los próximos cinco días.`,
+      cantidad:vencimientos.length,
+    });
+  }
+  if(['alumno','acudiente'].includes(rol)){
+    const vencimientos=S.obligaciones.filter(item=>{
+      const restante=dias(String(item.fecha_fin));
+      return Number(item.saldo_pendiente)>0&&restante>=0&&restante<=5;
+    });
+    const solicitudesPago=S.mis_solicitudes_pago.filter(item=>item.estado==='Pendiente');
+    const compras=S.mis_kits.filter(item=>item.estado==='Pendiente');
+    if(vencimientos.length)items.push({
+      href:'#cobros',
+      titulo:'Mensualidades próximas',
+      detalle:`${vencimientos.length} pago(s) vencen en los próximos cinco días.`,
+      cantidad:vencimientos.length,
+    });
+    if(solicitudesPago.length)items.push({
+      href:'#cobros',
+      titulo:'Comprobantes en revisión',
+      detalle:'Te avisaremos cuando administración revise el pago.',
+      cantidad:solicitudesPago.length,
+    });
+    if(compras.length)items.push({
+      href:'#kits',
+      titulo:'Compras en revisión',
+      detalle:'Hay soportes de compra pendientes de validar.',
+      cantidad:compras.length,
+    });
+  }
+  return items;
+}
+const cantidadNotificaciones=()=>listaNotificaciones().reduce((suma,item)=>suma+item.cantidad,0);
+function contenidoBotonNotificaciones(){
+  const total=cantidadNotificaciones();
+  return`${icon('bell',17)}<span>Alertas</span>${total?`<span class="notification-count">${total>99?'99+':total}</span>`:''}`;
+}
+function botonNotificaciones(id){
+  const total=cantidadNotificaciones();
+  return`<button id="${id}" class="mobile-action notification-button notification-trigger" type="button" aria-label="Notificaciones${total?`: ${total} pendientes`:''}" aria-expanded="${vistaApp.notificacionesAbiertas}" onclick="alternarNotificaciones()">${contenidoBotonNotificaciones()}</button>`;
+}
+function contenidoNotificaciones(){
+  const items=listaNotificaciones();
+  return`<div class="notification-panel-heading"><h2>Notificaciones</h2><button type="button" class="notification-close" aria-label="Cerrar notificaciones" onclick="alternarNotificaciones()">×</button></div>${items.length?items.map(item=>`<a href="${item.href}" onclick="cerrarNotificaciones()"><span><b>${item.titulo}</b><small>${item.detalle}</small></span><span class="p w">${item.cantidad}</span></a>`).join(''):'<p class="notification-empty">No tienes notificaciones pendientes.</p>'}`;
+}
+function alternarNotificaciones(){
+  vistaApp.notificacionesAbiertas=!vistaApp.notificacionesAbiertas;
+  render();
+}
+function cerrarNotificaciones(){
+  vistaApp.notificacionesAbiertas=false;
+  render();
+}
+function skeletonInicio(){
+  return`<section class="dashboard-hero skeleton-screen"><div class="skeleton-block skeleton-heading"></div><div class="skeleton-block skeleton-copy"></div></section>
+    <div class="metrics-grid">${Array.from({length:4},()=>'<div class="skeleton-card skeleton-block"></div>').join('')}</div>
+    <div class="card skeleton-screen"><div class="skeleton-block skeleton-heading"></div>${Array.from({length:4},()=>'<div class="skeleton-row skeleton-block"></div>').join('')}</div>`;
+}
 function render(){
   const logoutMovil=$('#mobile-logout');
   if(logoutMovil)logoutMovil.hidden=!S.me.rol||S.demo;
@@ -2074,10 +2361,23 @@ function render(){
     cuentaMovil.hidden=!S.me.rol||S.demo;
     cuentaMovil.classList.toggle('on',location.hash==='#cuenta');
   }
+  const mobileNotifications=$('#mobile-notifications');
+  if(mobileNotifications){
+    const totalNotificaciones=cantidadNotificaciones();
+    mobileNotifications.hidden=!S.me.rol||S.demo;
+    mobileNotifications.innerHTML=contenidoBotonNotificaciones();
+    mobileNotifications.setAttribute('aria-expanded',String(vistaApp.notificacionesAbiertas));
+    mobileNotifications.setAttribute('aria-label',`Notificaciones${totalNotificaciones?`: ${totalNotificaciones} pendientes`:''}`);
+  }
+  const notificationPanel=$('#notification-panel');
+  if(notificationPanel){
+    notificationPanel.innerHTML=contenidoNotificaciones();
+    notificationPanel.hidden=!vistaApp.notificacionesAbiertas||!S.me.rol||S.demo;
+  }
   if(!S.me.rol&&!S.demo){
     $('#side').innerHTML='<div class="logo">FVC<b>.</b><small>Volleyball Club Noeud Sportif</small></div>';
     $('#bn').innerHTML='';
-    $('#v').innerHTML='<p class="empty">Cargando tu espacio…</p>';
+    $('#v').innerHTML=skeletonInicio();
     return;
   }
   const rol=S.me.rol;
@@ -2100,7 +2400,7 @@ function render(){
     const url=n=>n[0]==='cuenta'?'#cuenta':`#${n[0]}${deportistaId?'/'+encodeURIComponent(deportistaId):''}`;
     const activa=n=>n[0]===(esCuenta?'cuenta':esKits?'kits':seccion);
     const enlaces=nav.map(n=>`<a data-p="${n[0]}" href="${url(n)}" class="${activa(n)?'on':''}">${icon(n[1])}<span class="nav-label">${n[2]}</span></a>`).join('');
-    $('#side').innerHTML=`<div class="logo">FVC<b>.</b><small>Mi espacio</small></div>${enlaces}<div class="side-user">${g(S.me,'username')}<br>${rolNombre(S.me.rol)}</div><a class="out" onclick="salir()">Cerrar sesión</a>`;
+    $('#side').innerHTML=`<div class="logo">FVC<b>.</b><small>Mi espacio</small></div>${botonNotificaciones('desktop-notifications')}${enlaces}<div class="side-user">${g(S.me,'username')}<br>${rolNombre(S.me.rol)}</div><a class="out" onclick="salir()">Cerrar sesión</a>`;
     $('#bn').innerHTML=nav.map(n=>`<a href="${url(n)}" class="${activa(n)?'on':''}">${icon(n[1])}<span>${n[2]}</span></a>`).join('');
     $('#v').innerHTML=(S.error?`<div class="card" role="alert">${esc(S.error)}</div>`:'')+(esCuenta?P.cuenta():esKits?P.kits():P.portal(deportistaId,seccion));
     return;
@@ -2125,10 +2425,19 @@ function render(){
   const badge=n=>n[0]==='pagos'&&pendientes?`<span class="nav-count" aria-label="${pendientes} pagos pendientes de revisión">${pendientes}</span>`:'';
   const nav=items.map(n=>`<a data-p="${n[0]}" href="#${n[0]}" class="${n[0]===p?'on':''}">${icon(n[1])}<span class="nav-label">${n[2]}</span>${badge(n)}</a>`).join('');
   const error=S.error?`<div class="card" role="alert">${esc(S.error)}</div>`:'';
-  $('#side').innerHTML=`<div class="logo">FVC<b>.</b><small>Volleyball Club Noeud Sportif</small></div>${nav}<div class="side-user">${g(S.me,'username')}<br>${rolNombre(S.me.rol)}</div><a class="out" onclick="salir()">Cerrar sesión</a>`;
+  $('#side').innerHTML=`<div class="logo">FVC<b>.</b><small>Volleyball Club Noeud Sportif</small></div>${botonNotificaciones('desktop-notifications')}${nav}<div class="side-user">${g(S.me,'username')}<br>${rolNombre(S.me.rol)}</div><a class="out" onclick="salir()">Cerrar sesión</a>`;
   $('#bn').innerHTML=items.map(n=>`<a href="#${n[0]}" class="${n[0]===p?'on':''}">${icon(n[1])}<span>${n[2]}</span>${badge(n)}</a>`).join('');
   $('#v').innerHTML=(S.demo?'<div class="card" style="color:var(--w)">Modo demostración: no se pudo leer la API, así que estos datos son de ejemplo y no se guardan.</div>':'')+error+(P[p0]||P.inicio)(arg);
 }
+document.addEventListener('click',event=>{
+  if(vistaApp.notificacionesAbiertas&&!event.target.closest('.notification-trigger, .notification-panel')){
+    vistaApp.notificacionesAbiertas=false;
+    render();
+  }
+});
+document.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&vistaApp.notificacionesAbiertas)cerrarNotificaciones();
+});
 addEventListener('hashchange',()=>{
   render();
   const pagina=location.hash.slice(1).split('/')[0];
@@ -2140,6 +2449,7 @@ Object.assign(window,{
   cobrar,
   editarAlumno,
   editarPlan,
+  clonarPlan,
   elegirAlumno,
   cambiarEstadoPlan,
   eliminarPlan,
@@ -2179,6 +2489,7 @@ Object.assign(window,{
   verComprobantePropio,
   verReciboPortal,
   actualizarPagosPortal,
+  editarNumeroPago,
   seleccionarCategoriaAsistencia,
   seleccionarTodasCategoriasAsistencia,
   seleccionarSesionAsistencia,
@@ -2191,8 +2502,14 @@ Object.assign(window,{
   gestionarRestriccionesAcceso,
   seleccionarDeportista,
   solicitarKit,
+  nuevoProductoKit,
+  editarProductoKit,
   editarPrecioKit,
+  subirImagenProducto,
+  eliminarImagenProducto,
+  eliminarProductoKit,
   revisarSolicitudKit,
+  actualizarEntregaKit,
   nuevoMovimiento,
   eliminarMovimiento,
   formularioHorarioCoach,
@@ -2201,6 +2518,9 @@ Object.assign(window,{
   formularioHoraTrabajada,
   editarHorasTrabajadas,
   cambiarRangoHorasCoach,
+  seleccionarPestana,
+  alternarNotificaciones,
+  cerrarNotificaciones,
   descargarReporte,
   salir,
 });

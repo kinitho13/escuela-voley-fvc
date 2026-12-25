@@ -795,3 +795,28 @@ def test_webhook_firmado_con_monto_incorrecto_no_crea_pago(
         headers=alumno_headers,
     ).json()
     assert transacciones[0]["estado"] == "REVISION_REQUERIDA"
+
+
+def test_numero_receptor_es_editable_y_visible_para_deportistas(client, auth_headers):
+    alumno, _ = _crear_membresia(client, auth_headers, "55557784", "Alumno número receptor")
+    alumno_headers = _crear_acceso_alumno(
+        client, auth_headers, alumno, "alumno-numero-receptor"
+    )
+    actualizado = client.put(
+        "/pagos/configuracion/numero",
+        json={"numero_pago": "3001234567"},
+        headers=auth_headers,
+    )
+    assert actualizado.status_code == 200
+    assert actualizado.json()["numero_pago"] == "3001234567"
+    assert client.get(
+        "/portal/configuracion-pago",
+        headers=alumno_headers,
+    ).json()["numero_pago"] == "3001234567"
+
+    invalido = client.put(
+        "/pagos/configuracion/numero",
+        json={"numero_pago": "12345"},
+        headers=auth_headers,
+    )
+    assert invalido.status_code == 422

@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, field_validator
 import bcrypt
 
 from access_restrictions import documentos_restringidos, documento_en_restricciones
+from billing import sincronizar_suspension_por_mora
 from database import get_db
 from email_service import EmailError, enviar_correo, validar_configuracion_smtp
 import models
@@ -287,6 +288,8 @@ def login_para_access_token(
     ).first()
     hash_guardado = user.hashed_password if user else _DUMMY_PASSWORD_HASH.decode("utf-8")
     password_correcta = verificar_password(form_data.password, hash_guardado)
+    if user and password_correcta and user.rol == "alumno":
+        sincronizar_suspension_por_mora(db, [user])
     if not user or not user.activo or not password_correcta:
         intentos = _registrar_fallo_login(db, ip_hash, ahora)
         if intentos > 1:
@@ -333,6 +336,8 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
         raise credentials_exception
         
     user = db.query(models.UsuarioModel).filter(models.UsuarioModel.username == token_data.username).first()
+    if user and user.rol == "alumno":
+        sincronizar_suspension_por_mora(db, [user])
     if user is None or not user.activo or user.token_version != token_version:
         raise credentials_exception
     return user

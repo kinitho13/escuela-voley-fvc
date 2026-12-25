@@ -233,11 +233,42 @@ def test_compra_de_kit_y_movimientos_financieros_clasificados(
     solicitudes_admin = client.get("/kits/solicitudes", headers=auth_headers)
     assert solicitudes_admin.status_code == 200
     assert solicitudes_admin.json()[0]["tipo_kit"] == "Kit deportivo masculino"
+    assert solicitudes_admin.json()[0]["solicitante"] == "alumno-kit"
+    assert solicitudes_admin.json()[0]["rol_solicitante"] == "alumno"
+    assert not solicitudes_admin.json()[0]["entregado"]
+    entrega_antes_de_aprobar = client.patch(
+        f"/kits/solicitudes/{solicitud.json()['id']}/entrega",
+        json={"entregado": True},
+        headers=auth_headers,
+    )
+    assert entrega_antes_de_aprobar.status_code == 409
+    seguimiento_todas = client.get(
+        "/kits/solicitudes?estado=Todas", headers=auth_headers
+    )
+    assert seguimiento_todas.status_code == 200
+    assert seguimiento_todas.json()[0]["id"] == solicitud.json()["id"]
+
+    acceso_entrega_no_admin = client.patch(
+        f"/kits/solicitudes/{solicitud.json()['id']}/entrega",
+        json={"entregado": True},
+        headers=alumno_headers,
+    )
+    assert acceso_entrega_no_admin.status_code == 403
+
     aprobada = client.post(
         f"/kits/solicitudes/{solicitud.json()['id']}/aprobar",
         headers=auth_headers,
     )
     assert aprobada.status_code == 200
+    entrega = client.patch(
+        f"/kits/solicitudes/{solicitud.json()['id']}/entrega",
+        json={"entregado": True},
+        headers=auth_headers,
+    )
+    assert entrega.status_code == 200
+    assert entrega.json()["estado"] == "Aprobada"
+    assert entrega.json()["entregado"]
+    assert entrega.json()["entregado_por"] == "test-admin"
     acudiente = client.post(
         "/usuarios/",
         json={
@@ -260,6 +291,8 @@ def test_compra_de_kit_y_movimientos_financieros_clasificados(
     compras_acudiente = client.get("/kits/mis-solicitudes", headers=acudiente_headers)
     assert compras_acudiente.status_code == 200
     assert compras_acudiente.json()[0]["estado"] == "Aprobada"
+    assert compras_acudiente.json()[0]["entregado"]
+    assert compras_acudiente.json()[0]["solicitante"] == "alumno-kit"
 
     gasto = client.post(
         "/finanzas/movimientos",
@@ -278,3 +311,128 @@ def test_compra_de_kit_y_movimientos_financieros_clasificados(
     assert resumen.json()["ingresos"] == 25000
     assert resumen.json()["gastos"] == 10000
     assert resumen.json()["resultado_neto"] == 15000
+
+
+def test_catalogo_permite_administrar_producto_e_imagen(client, auth_headers):
+    creado = client.post(
+        "/kits/productos",
+        json={
+            "nombre": "Medias deportivas",
+            "categoria_producto": "Accesorio",
+            "contenido": "Medias largas del club",
+            "precio": 12000,
+            "activo": True,
+        },
+        headers=auth_headers,
+    )
+    assert creado.status_code == 201
+    producto = creado.json()
+    assert producto["categoria_producto"] == "Accesorio"
+    assert not producto["tiene_imagen"]
+
+    archivo_invalido = client.post(
+        f"/kits/productos/{producto['id']}/imagen",
+        files={"archivo": ("imagen.txt", b"no es una imagen", "text/plain")},
+        headers=auth_headers,
+    )
+    assert archivo_invalido.status_code == 400
+
+    imagen = client.post(
+        f"/kits/productos/{producto['id']}/imagen",
+        files={
+            "archivo": (
+                "producto.png",
+                b"\x89PNG\r\n\x1a\ncontenido",
+                "image/png",
+            )
+        },
+        headers=auth_headers,
+    )
+    assert imagen.status_code == 200
+    assert imagen.json()["tiene_imagen"]
+    imagen_privada = client.get(
+        f"/kits/productos/{producto['id']}/imagen",
+        headers=auth_headers,
+    )
+    assert imagen_privada.status_code == 200
+    assert imagen_privada.content.startswith(b"\x89PNG\r\n\x1a\n")
+
+    actualizacion = client.put(
+        f"/kits/productos/{producto['id']}",
+        json={
+            "nombre": "Medias del club",
+            "categoria_producto": "Accesorio",
+            "contenido": None,
+            "precio": 15000,
+            "activo": False,
+        },
+        headers=auth_headers,
+    )
+    assert actualizacion.status_code == 200
+    assert actualizacion.json()["nombre"] == "Medias del club"
+    assert not actualizacion.json()["activo"]
+
+    quitar_imagen = client.delete(
+        f"/kits/productos/{producto['id']}/imagen",
+        headers=auth_headers,
+    )
+    assert quitar_imagen.status_code == 200
+    assert not quitar_imagen.json()["tiene_imagen"]
+    eliminado = client.delete(
+        f"/kits/productos/{producto['id']}",
+        headers=auth_headers,
+    )
+    assert eliminado.status_code == 204
+
+
+def test_no_permite_eliminar_producto_con_solicitudes(client, auth_headers):
+    alumno = crear_alumno(client, auth_headers, "KIT-ACC-1", "Deportista Kit Accesorio")
+    producto = client.post(
+        "/kits/productos",
+        json={
+            "nombre": "Botella deportiva",
+            "categoria_producto": "Accesorio",
+            "contenido": "Botella reutilizable",
+            "precio": 10000,
+            "activo": True,
+        },
+        headers=auth_headers,
+    )
+    assert producto.status_code == 201
+    usuario = client.post(
+        "/usuarios/",
+        json={
+            "username": "alumno-acc",
+            "email": "alumno-acc@example.com",
+            "password": "secure-pass",
+            "rol": "alumno",
+            "alumno_ids": [alumno["id"]],
+        },
+        headers=auth_headers,
+    )
+    assert usuario.status_code == 201
+    login = client.post(
+        "/token",
+        data={"username": "alumno-acc", "password": "secure-pass"},
+    )
+    alumno_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    solicitud = client.post(
+        "/kits/solicitudes",
+        data={
+            "alumno_id": str(alumno["id"]),
+            "tipo": producto.json()["tipo"],
+            "medio_pago": "NEQUI",
+        },
+        files={"comprobante": ("pago.pdf", b"%PDF-1.7 soporte", "application/pdf")},
+        headers=alumno_headers,
+    )
+    assert solicitud.status_code == 201
+    historial = client.get("/kits/mis-solicitudes", headers=alumno_headers)
+    assert historial.status_code == 200
+    assert historial.json()[0]["categoria_producto"] == "Accesorio"
+
+    eliminado = client.delete(
+        f"/kits/productos/{producto.json()['id']}",
+        headers=auth_headers,
+    )
+    assert eliminado.status_code == 409

@@ -14,6 +14,7 @@ class Usuario(Base):
     hashed_password = Column(String(255), nullable=False)
     rol = Column(String(30), default="administrador")
     activo = Column(Boolean, default=True)
+    desactivado_por_mora = Column(Boolean, nullable=False, default=False, server_default="false")
     valor_hora = Column(Numeric(10, 2), nullable=False, default=0)
     token_version = Column(Integer, nullable=False, default=0, server_default="0")
 
@@ -246,6 +247,7 @@ class ConfiguracionPago(Base):
     documento_titular = Column(String(30), nullable=True)
     instrucciones = Column(Text, nullable=True)
     activo = Column(Boolean, nullable=False, default=False)
+    numero_pago = Column(String(20), nullable=False, default="3143449998", server_default="3143449998")
     enlace_wompi = Column(
         String(255),
         nullable=True,
@@ -335,8 +337,15 @@ class KitProducto(Base):
     tipo = Column(String(10), nullable=False, unique=True)
     nombre = Column(String(80), nullable=False)
     contenido = Column(Text, nullable=True)
+    categoria_producto = Column(String(30), nullable=False, default="Kit", server_default="Kit")
     precio = Column(Numeric(10, 2), nullable=False, default=0)
     activo = Column(Boolean, nullable=False, default=True)
+    imagen_contenido = Column(LargeBinary, nullable=True)
+    imagen_tipo = Column(String(50), nullable=True)
+
+    @property
+    def tiene_imagen(self):
+        return bool(self.imagen_contenido)
 
 
 KitProductoModel = KitProducto
@@ -361,6 +370,9 @@ class SolicitudKit(Base):
     creado_en = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
     revisado_en = Column(DateTime(timezone=True), nullable=True)
     revisado_por = Column(Integer, ForeignKey("usuarios.id"), nullable=True)
+    entregado = Column(Boolean, nullable=False, default=False, server_default="false")
+    fecha_entrega = Column(DateTime(timezone=True), nullable=True)
+    entregado_por = Column(Integer, ForeignKey("usuarios.id"), nullable=True)
 
 
 SolicitudKitModel = SolicitudKit

@@ -8,7 +8,11 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from database import get_db
-from billing import RECARGO_EXTEMPORANEO, calcular_saldo_suscripcion
+from billing import (
+    RECARGO_EXTEMPORANEO,
+    calcular_saldo_suscripcion,
+    sincronizar_suspension_por_mora,
+)
 from routers.auth import alumnos_vinculados, exigir_roles, get_current_user
 import models
 
@@ -343,6 +347,7 @@ def fecha_fin_inicial(fecha_inicio: date, duracion_dias: int, corte_dia: int) ->
 
 @router.get("/", response_model=List[SuscripcionResponse])
 def listar_suscripciones(db: Session = Depends(get_db)):
+    sincronizar_suspension_por_mora(db)
     return respuestas_suscripciones(db, actualizar_estados_vencidos(db))
 
 

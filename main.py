@@ -187,6 +187,23 @@ def actualizar_esquema_token_version(db_engine=engine):
 actualizar_esquema_token_version()
 
 
+def actualizar_esquema_suspension_mora(db_engine=engine):
+    if "usuarios" not in inspect(db_engine).get_table_names():
+        return
+    columnas = {
+        columna["name"]
+        for columna in inspect(db_engine).get_columns("usuarios")
+    }
+    if "desactivado_por_mora" not in columnas:
+        with db_engine.begin() as conexion:
+            conexion.execute(text(
+                "ALTER TABLE usuarios ADD COLUMN desactivado_por_mora BOOLEAN NOT NULL DEFAULT FALSE"
+            ))
+
+
+actualizar_esquema_suspension_mora()
+
+
 def actualizar_esquema_evaluaciones(db_engine=engine):
     if "evaluaciones" not in inspect(db_engine).get_table_names():
         return
@@ -231,6 +248,23 @@ def actualizar_esquema_comprobantes():
 
 
 actualizar_esquema_comprobantes()
+
+
+def actualizar_esquema_numero_pago(db_engine=engine):
+    if "configuracion_pagos" not in inspect(db_engine).get_table_names():
+        return
+    columnas = {
+        columna["name"]
+        for columna in inspect(db_engine).get_columns("configuracion_pagos")
+    }
+    if "numero_pago" not in columnas:
+        with db_engine.begin() as conexion:
+            conexion.execute(text(
+                "ALTER TABLE configuracion_pagos ADD COLUMN numero_pago VARCHAR(20) NOT NULL DEFAULT '3143449998'"
+            ))
+
+
+actualizar_esquema_numero_pago()
 
 
 def actualizar_esquema_transacciones_wompi(db_engine=engine):
@@ -311,12 +345,57 @@ def actualizar_esquema_kits(db_engine=engine):
         columna["name"]
         for columna in inspect(db_engine).get_columns("kits_deportivos")
     }
-    if "contenido" not in columnas:
-        with db_engine.begin() as conexion:
+    with db_engine.begin() as conexion:
+        if "contenido" not in columnas:
             conexion.execute(text("ALTER TABLE kits_deportivos ADD COLUMN contenido TEXT"))
+        if "categoria_producto" not in columnas:
+            conexion.execute(text(
+                "ALTER TABLE kits_deportivos ADD COLUMN categoria_producto VARCHAR(30) NOT NULL DEFAULT 'Kit'"
+            ))
+        dialecto = db_engine.dialect.name
+        if "imagen_contenido" not in columnas:
+            tipos_binarios = {"postgresql": "BYTEA", "sqlite": "BLOB"}
+            if dialecto not in tipos_binarios:
+                raise RuntimeError(f"No se puede migrar imágenes de kits en {dialecto}.")
+            conexion.execute(text(
+                f"ALTER TABLE kits_deportivos ADD COLUMN imagen_contenido {tipos_binarios[dialecto]}"
+            ))
+        if "imagen_tipo" not in columnas:
+            conexion.execute(text(
+                "ALTER TABLE kits_deportivos ADD COLUMN imagen_tipo VARCHAR(50)"
+            ))
 
 
 actualizar_esquema_kits()
+
+
+def actualizar_esquema_seguimiento_kits(db_engine=engine):
+    if "solicitudes_kit" not in inspect(db_engine).get_table_names():
+        return
+    columnas = {
+        columna["name"]
+        for columna in inspect(db_engine).get_columns("solicitudes_kit")
+    }
+    dialecto = db_engine.dialect.name
+    tipos_fecha = {"postgresql": "TIMESTAMP WITH TIME ZONE", "sqlite": "DATETIME"}
+    if dialecto not in tipos_fecha:
+        raise RuntimeError(f"No se puede migrar el seguimiento de kits en {dialecto}.")
+    with db_engine.begin() as conexion:
+        if "entregado" not in columnas:
+            conexion.execute(text(
+                "ALTER TABLE solicitudes_kit ADD COLUMN entregado BOOLEAN NOT NULL DEFAULT FALSE"
+            ))
+        if "fecha_entrega" not in columnas:
+            conexion.execute(text(
+                f"ALTER TABLE solicitudes_kit ADD COLUMN fecha_entrega {tipos_fecha[dialecto]}"
+            ))
+        if "entregado_por" not in columnas:
+            conexion.execute(text(
+                "ALTER TABLE solicitudes_kit ADD COLUMN entregado_por INTEGER"
+            ))
+
+
+actualizar_esquema_seguimiento_kits()
 
 
 def actualizar_categorias_alumnos(db_engine=engine):
