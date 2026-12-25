@@ -242,6 +242,54 @@ def test_importa_ficha_y_crea_acceso_solo_para_quien_tiene_correo(
     assert usuario_deportista["alumno_ids"] == [alumno["id"]]
 
 
+def test_si_deportista_y_acudiente_comparten_correo_crea_solo_acceso_deportista(
+    client, auth_headers, monkeypatch
+):
+    monkeypatch.setattr(alumnos_router, "validar_configuracion_smtp", lambda: None)
+    enviados = []
+    monkeypatch.setattr(
+        alumnos_router,
+        "enviar_correo_acceso_temporal",
+        lambda usuario, nombre, clave: enviados.append(usuario.email),
+    )
+    monkeypatch.setattr(
+        alumnos_router,
+        "enviar_aviso_acceso_existente",
+        lambda *args: (_ for _ in ()).throw(AssertionError("No debe crear acceso de acudiente.")),
+    )
+    archivo = crear_excel([
+        ["821", "Deportista adulto", "Mayores", None, "3001234567", "Deportista adulto", "3001234567",
+         "Adulto@example.com", "adulto@example.com"],
+    ])
+
+    respuesta = client.post(
+        "/alumnos/importar-excel",
+        files={
+            "archivo": (
+                "adulto.xlsx",
+                archivo,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+        headers=auth_headers,
+    )
+
+    assert respuesta.status_code == 200
+    datos = respuesta.json()
+    assert datos["importados"] == 1
+    assert datos["con_error"] == 0
+    assert datos["cuentas_deportistas_creadas"] == 1
+    assert datos["cuentas_acudientes_nuevas"] == 0
+    assert datos["fichas_sin_acceso_acudiente_por_correo_compartido"] == 1
+    assert datos["correos_enviados"] == 1
+    assert enviados == ["adulto@example.com"]
+    usuarios = client.get("/usuarios/", headers=auth_headers).json()
+    accesos = [item for item in usuarios if item["rol"] != "administrador"]
+    assert len(accesos) == 1
+    assert accesos[0]["rol"] == "alumno"
+    assert len(accesos[0]["alumno_ids"]) == 1
+
+
 def test_importa_ficha_restringida_sin_crear_accesos_ni_enviar_correos(
     client, auth_headers, monkeypatch
 ):

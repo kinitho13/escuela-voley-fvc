@@ -519,10 +519,6 @@ async def importar_alumnos_excel(
                     if email
                 ):
                     raise ValueError("Los correos no pueden superar 100 caracteres.")
-                if email_deportista and email_deportista == email_acudiente:
-                    raise ValueError(
-                        "El deportista y el acudiente deben usar correos diferentes."
-                    )
                 if email_deportista and email_deportista in usuarios_existentes:
                     raise ValueError(
                         f"El correo del deportista ya pertenece a una cuenta: {email_deportista}"
@@ -567,7 +563,11 @@ async def importar_alumnos_excel(
         correos_deportistas = {candidato["email"] for candidato in candidatos}
         candidatos_validos = []
         for candidato in candidatos:
-            if candidato["email_acudiente"] and candidato["email_acudiente"] in correos_deportistas:
+            if (
+                candidato["email_acudiente"]
+                and candidato["email_acudiente"] != candidato["email"]
+                and candidato["email_acudiente"] in correos_deportistas
+            ):
                 errores.append({
                     "fila": candidato["fila"],
                     "error": "El correo del acudiente también está asignado a un deportista.",
@@ -595,6 +595,7 @@ async def importar_alumnos_excel(
         accesos_restringidos = 0
         fichas_sin_correo_deportista = 0
         fichas_sin_correo_acudiente = 0
+        fichas_sin_acceso_acudiente_por_correo_compartido = 0
         try:
             for candidato in candidatos_validos:
                 alumno = models.AlumnoModel(**preparar_alumno(candidato["alumno"]))
@@ -625,7 +626,7 @@ async def importar_alumnos_excel(
                     fichas_sin_correo_deportista += 1
 
                 email_acudiente = candidato["email_acudiente"]
-                if email_acudiente:
+                if email_acudiente and email_acudiente != candidato["email"]:
                     acudiente = acudientes_nuevos.get(email_acudiente)
                     if not acudiente:
                         acudiente = usuarios_existentes.get(email_acudiente)
@@ -669,8 +670,10 @@ async def importar_alumnos_excel(
                             if pendiente["rol"] == "acudiente" and pendiente["usuario"].id == acudiente.id:
                                 pendiente["filas"].append(candidato["fila"])
                                 break
-                else:
+                elif not email_acudiente:
                     fichas_sin_correo_acudiente += 1
+                else:
+                    fichas_sin_acceso_acudiente_por_correo_compartido += 1
                 deportistas_importados += 1
             db.commit()
         except SQLAlchemyError:
@@ -729,6 +732,9 @@ async def importar_alumnos_excel(
             "cuentas_acudientes_nuevas": len(acudientes_nuevos),
             "fichas_sin_correo_deportista": fichas_sin_correo_deportista,
             "fichas_sin_correo_acudiente": fichas_sin_correo_acudiente,
+            "fichas_sin_acceso_acudiente_por_correo_compartido": (
+                fichas_sin_acceso_acudiente_por_correo_compartido
+            ),
             "correos_enviados": correos_enviados,
             "correos_con_error": errores_correo,
             "accesos_restringidos": accesos_restringidos,
