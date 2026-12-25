@@ -269,6 +269,13 @@ def test_compra_de_kit_y_movimientos_financieros_clasificados(
     assert entrega.json()["estado"] == "Aprobada"
     assert entrega.json()["entregado"]
     assert entrega.json()["entregado_por"] == "test-admin"
+    kits_aprobados = client.get(
+        "/kits/solicitudes?estado=Aprobada", headers=auth_headers
+    )
+    assert kits_aprobados.status_code == 200
+    assert [item["id"] for item in kits_aprobados.json()] == [
+        solicitud.json()["id"]
+    ]
     acudiente = client.post(
         "/usuarios/",
         json={

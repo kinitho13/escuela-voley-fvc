@@ -275,7 +275,7 @@ export async function load() {
     S.kits = lista(await api('/kits/'));
     S.solicitudes_kit = rol === 'administrador' ? lista(await api('/kits/solicitudes')) : [];
     S.seguimiento_kit = rol === 'administrador'
-      ? lista(await api('/kits/solicitudes?estado=Todas'))
+      ? lista(await api('/kits/solicitudes?estado=Aprobada'))
       : [];
     S.mis_kits = portal ? lista(await api('/kits/mis-solicitudes')) : [];
     S.movimientos_financieros = rol === 'administrador' ? lista(await api('/finanzas/movimientos')) : [];
