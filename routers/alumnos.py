@@ -400,11 +400,6 @@ async def importar_alumnos_excel(
     archivo: UploadFile = File(...),
     db: Session = Depends(get_db),
 ):
-    try:
-        validar_configuracion_smtp()
-    except EmailError as error:
-        raise HTTPException(status_code=503, detail=str(error)) from error
-
     if not archivo.filename or Path(archivo.filename).suffix.lower() != ".xlsx":
         raise HTTPException(status_code=400, detail="El archivo debe ser un Excel .xlsx.")
 
@@ -450,7 +445,7 @@ async def importar_alumnos_excel(
             if name:
                 headers[name] = index
 
-        required = {"documento", "nombre_completo", "email", "email_acudiente"}
+        required = {"documento", "nombre_completo"}
         missing = sorted(required - headers.keys())
         if missing:
             raise HTTPException(
@@ -458,7 +453,6 @@ async def importar_alumnos_excel(
                 detail=(
                     "Faltan columnas obligatorias: "
                     + ", ".join(missing)
-                    + ". Incluye correo del deportista y correo del acudiente."
                 ),
             )
 
@@ -497,11 +491,14 @@ async def importar_alumnos_excel(
                 if name in AlumnoCreate.model_fields
             }
             email_deportista = _valor_texto(
-                row[headers["email"] - 1] if headers["email"] <= len(row) else None
+                row[headers["email"] - 1]
+                if headers.get("email") and headers["email"] <= len(row)
+                else None
             )
             email_acudiente = _valor_texto(
                 row[headers["email_acudiente"] - 1]
-                if headers["email_acudiente"] <= len(row)
+                if headers.get("email_acudiente")
+                and headers["email_acudiente"] <= len(row)
                 else None
             )
             documento = _valor_texto(record.get("documento"))
@@ -514,19 +511,23 @@ async def importar_alumnos_excel(
                 errores.append({"fila": row_number, "error": f"Documento repetido: {documento or 'vacío'}"})
                 continue
             try:
-                email_deportista = normalizar_email(email_deportista or "")
-                email_acudiente = normalizar_email(email_acudiente or "")
-                if len(email_deportista) > 100 or len(email_acudiente) > 100:
+                email_deportista = normalizar_email(email_deportista) if email_deportista else None
+                email_acudiente = normalizar_email(email_acudiente) if email_acudiente else None
+                if any(
+                    len(email) > 100
+                    for email in (email_deportista, email_acudiente)
+                    if email
+                ):
                     raise ValueError("Los correos no pueden superar 100 caracteres.")
-                if email_deportista == email_acudiente:
+                if email_deportista and email_deportista == email_acudiente:
                     raise ValueError(
                         "El deportista y el acudiente deben usar correos diferentes."
                     )
-                if email_deportista in usuarios_existentes:
+                if email_deportista and email_deportista in usuarios_existentes:
                     raise ValueError(
                         f"El correo del deportista ya pertenece a una cuenta: {email_deportista}"
                     )
-                acudiente_existente = usuarios_existentes.get(email_acudiente)
+                acudiente_existente = usuarios_existentes.get(email_acudiente) if email_acudiente else None
                 if acudiente_existente and (
                     acudiente_existente.rol != "acudiente"
                     or not acudiente_existente.activo
@@ -534,7 +535,7 @@ async def importar_alumnos_excel(
                     raise ValueError(
                         "El correo del acudiente ya pertenece a otra cuenta o está inactiva."
                     )
-                if email_deportista in seen_student_emails:
+                if email_deportista and email_deportista in seen_student_emails:
                     raise ValueError(
                         f"Correo de deportista repetido en el archivo: {email_deportista}"
                     )
@@ -551,7 +552,8 @@ async def importar_alumnos_excel(
                 errores.append({"fila": row_number, "error": str(detail)})
                 continue
             seen_documents.add(documento_normalizado)
-            seen_student_emails.add(email_deportista)
+            if email_deportista:
+                seen_student_emails.add(email_deportista)
             candidatos.append({
                 "fila": row_number,
                 "alumno": alumno,
@@ -565,7 +567,7 @@ async def importar_alumnos_excel(
         correos_deportistas = {candidato["email"] for candidato in candidatos}
         candidatos_validos = []
         for candidato in candidatos:
-            if candidato["email_acudiente"] in correos_deportistas:
+            if candidato["email_acudiente"] and candidato["email_acudiente"] in correos_deportistas:
                 errores.append({
                     "fila": candidato["fila"],
                     "error": "El correo del acudiente también está asignado a un deportista.",
@@ -573,12 +575,26 @@ async def importar_alumnos_excel(
             else:
                 candidatos_validos.append(candidato)
 
+        requiere_correo = any(
+            (candidato["email"] or candidato["email_acudiente"])
+            and normalizar_documento_acceso(candidato["alumno"].documento)
+            not in documentos_con_restriccion
+            for candidato in candidatos_validos
+        )
+        if requiere_correo:
+            try:
+                validar_configuracion_smtp()
+            except EmailError as error:
+                raise HTTPException(status_code=503, detail=str(error)) from error
+
         acudientes_nuevos = {}
         avisos_acudientes_existentes = {}
         correos_pendientes = []
         deportistas_importados = 0
         cuentas_deportistas_creadas = 0
         accesos_restringidos = 0
+        fichas_sin_correo_deportista = 0
+        fichas_sin_correo_acudiente = 0
         try:
             for candidato in candidatos_validos:
                 alumno = models.AlumnoModel(**preparar_alumno(candidato["alumno"]))
@@ -588,67 +604,73 @@ async def importar_alumnos_excel(
                     deportistas_importados += 1
                     accesos_restringidos += 1
                     continue
-                usuario, clave_temporal = crear_cuenta_con_acceso_temporal(
-                    db,
-                    nombre=alumno.nombre_completo,
-                    identificador=alumno.documento,
-                    email=candidato["email"],
-                    rol="alumno",
-                    alumno_id=alumno.id,
-                )
-                correos_pendientes.append({
-                    "filas": [candidato["fila"]],
-                    "rol": "deportista",
-                    "usuario": usuario,
-                    "nombre": alumno.nombre_completo,
-                    "clave_temporal": clave_temporal,
-                })
-                cuentas_deportistas_creadas += 1
+                if candidato["email"]:
+                    usuario, clave_temporal = crear_cuenta_con_acceso_temporal(
+                        db,
+                        nombre=alumno.nombre_completo,
+                        identificador=alumno.documento,
+                        email=candidato["email"],
+                        rol="alumno",
+                        alumno_id=alumno.id,
+                    )
+                    correos_pendientes.append({
+                        "filas": [candidato["fila"]],
+                        "rol": "deportista",
+                        "usuario": usuario,
+                        "nombre": alumno.nombre_completo,
+                        "clave_temporal": clave_temporal,
+                    })
+                    cuentas_deportistas_creadas += 1
+                else:
+                    fichas_sin_correo_deportista += 1
 
                 email_acudiente = candidato["email_acudiente"]
-                acudiente = acudientes_nuevos.get(email_acudiente)
-                if not acudiente:
-                    acudiente = usuarios_existentes.get(email_acudiente)
-                    if acudiente is None:
-                        acudiente, clave_acudiente = crear_cuenta_con_acceso_temporal(
-                            db,
-                            nombre=alumno.nombre_acudiente or f"Acudiente de {alumno.nombre_completo}",
-                            identificador=email_acudiente.split("@", 1)[0],
-                            email=email_acudiente,
-                            rol="acudiente",
-                            alumno_id=alumno.id,
-                        )
-                        acudientes_nuevos[email_acudiente] = acudiente
-                        correos_pendientes.append({
-                            "filas": [candidato["fila"]],
-                            "rol": "acudiente",
-                            "usuario": acudiente,
-                            "nombre": alumno.nombre_acudiente or f"Acudiente de {alumno.nombre_completo}",
-                            "clave_temporal": clave_acudiente,
-                        })
+                if email_acudiente:
+                    acudiente = acudientes_nuevos.get(email_acudiente)
+                    if not acudiente:
+                        acudiente = usuarios_existentes.get(email_acudiente)
+                        if acudiente is None:
+                            acudiente, clave_acudiente = crear_cuenta_con_acceso_temporal(
+                                db,
+                                nombre=alumno.nombre_acudiente or f"Acudiente de {alumno.nombre_completo}",
+                                identificador=email_acudiente.split("@", 1)[0],
+                                email=email_acudiente,
+                                rol="acudiente",
+                                alumno_id=alumno.id,
+                            )
+                            acudientes_nuevos[email_acudiente] = acudiente
+                            correos_pendientes.append({
+                                "filas": [candidato["fila"]],
+                                "rol": "acudiente",
+                                "usuario": acudiente,
+                                "nombre": alumno.nombre_acudiente or f"Acudiente de {alumno.nombre_completo}",
+                                "clave_temporal": clave_acudiente,
+                            })
+                        else:
+                            db.add(models.UsuarioAlumnoModel(
+                                usuario_id=acudiente.id,
+                                alumno_id=alumno.id,
+                            ))
+                            aviso = avisos_acudientes_existentes.setdefault(
+                                email_acudiente,
+                                {
+                                    "usuario": acudiente,
+                                    "nombre": alumno.nombre_acudiente or "Acudiente",
+                                    "filas": [],
+                                },
+                            )
+                            aviso["filas"].append(candidato["fila"])
                     else:
                         db.add(models.UsuarioAlumnoModel(
                             usuario_id=acudiente.id,
                             alumno_id=alumno.id,
                         ))
-                        aviso = avisos_acudientes_existentes.setdefault(
-                            email_acudiente,
-                            {
-                                "usuario": acudiente,
-                                "nombre": alumno.nombre_acudiente or "Acudiente",
-                                "filas": [],
-                            },
-                        )
-                        aviso["filas"].append(candidato["fila"])
+                        for pendiente in correos_pendientes:
+                            if pendiente["rol"] == "acudiente" and pendiente["usuario"].id == acudiente.id:
+                                pendiente["filas"].append(candidato["fila"])
+                                break
                 else:
-                    db.add(models.UsuarioAlumnoModel(
-                        usuario_id=acudiente.id,
-                        alumno_id=alumno.id,
-                    ))
-                    for pendiente in correos_pendientes:
-                        if pendiente["rol"] == "acudiente" and pendiente["usuario"].id == acudiente.id:
-                            pendiente["filas"].append(candidato["fila"])
-                            break
+                    fichas_sin_correo_acudiente += 1
                 deportistas_importados += 1
             db.commit()
         except SQLAlchemyError:
@@ -705,6 +727,8 @@ async def importar_alumnos_excel(
             "errores": errores,
             "cuentas_deportistas_creadas": cuentas_deportistas_creadas,
             "cuentas_acudientes_nuevas": len(acudientes_nuevos),
+            "fichas_sin_correo_deportista": fichas_sin_correo_deportista,
+            "fichas_sin_correo_acudiente": fichas_sin_correo_acudiente,
             "correos_enviados": correos_enviados,
             "correos_con_error": errores_correo,
             "accesos_restringidos": accesos_restringidos,
