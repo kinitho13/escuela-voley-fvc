@@ -479,6 +479,7 @@ async def importar_alumnos_excel(
         seen_student_emails = set()
         candidatos = []
         errores = []
+        omitidos = []
         filas_procesadas = 0
 
         for row_number, row in enumerate(worksheet.iter_rows(min_row=2, values_only=True), start=2):
@@ -507,8 +508,17 @@ async def importar_alumnos_excel(
             except ValueError as error:
                 errores.append({"fila": row_number, "error": str(error)})
                 continue
-            if documento_normalizado in existing_documents or documento_normalizado in seen_documents:
-                errores.append({"fila": row_number, "error": f"Documento repetido: {documento or 'vacío'}"})
+            if documento_normalizado in existing_documents:
+                omitidos.append({
+                    "fila": row_number,
+                    "motivo": f"Ya existe un deportista con el documento {documento}.",
+                })
+                continue
+            if documento_normalizado in seen_documents:
+                omitidos.append({
+                    "fila": row_number,
+                    "motivo": f"Documento repetido en el archivo: {documento}.",
+                })
                 continue
             try:
                 email_deportista = normalizar_email(email_deportista) if email_deportista else None
@@ -728,6 +738,8 @@ async def importar_alumnos_excel(
             "importados": deportistas_importados,
             "con_error": len(errores),
             "errores": errores,
+            "omitidos_duplicados": len(omitidos),
+            "omitidos": omitidos,
             "cuentas_deportistas_creadas": cuentas_deportistas_creadas,
             "cuentas_acudientes_nuevas": len(acudientes_nuevos),
             "fichas_sin_correo_deportista": fichas_sin_correo_deportista,

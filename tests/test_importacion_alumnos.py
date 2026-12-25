@@ -70,7 +70,9 @@ def test_importa_excel_crea_accesos_y_reporta_filas_duplicadas_o_invalidas(
 
     assert response.status_code == 200
     assert response.json()["importados"] == 1
-    assert response.json()["con_error"] == 4
+    assert response.json()["con_error"] == 2
+    assert response.json()["omitidos_duplicados"] == 2
+    assert {item["fila"] for item in response.json()["omitidos"]} == {2, 4}
     assert response.json()["cuentas_deportistas_creadas"] == 1
     assert response.json()["cuentas_acudientes_nuevas"] == 1
     assert response.json()["correos_enviados"] == 2
