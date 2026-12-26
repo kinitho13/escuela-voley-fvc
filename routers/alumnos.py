@@ -12,6 +12,7 @@ from uuid import uuid4
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Response, UploadFile, status
 from fastapi.responses import FileResponse, StreamingResponse
 from openpyxl import Workbook, load_workbook
+from openpyxl.comments import Comment
 from openpyxl.utils.datetime import from_excel
 from openpyxl.utils.exceptions import InvalidFileException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_serializer, field_validator
@@ -388,7 +389,24 @@ def descargar_plantilla_excel():
         "Teléfono acudiente",
         "Correo deportista",
         "Correo acudiente",
+        "Primer nombre deportista",
+        "Primer apellido deportista",
+        "Primer nombre acudiente",
+        "Primer apellido acudiente",
     ])
+    worksheet["B1"].comment = Comment(
+        "El usuario de acceso se genera como primer_nombre.primer_apellido, "
+        "en minúsculas y sin tildes. Completa las columnas opcionales de nombre "
+        "y apellido para indicar exactamente qué partes usar; si las dejas "
+        "vacías, el sistema las infiere del nombre completo.",
+        "FVC",
+    )
+    for columna in ("J1", "K1", "L1", "M1"):
+        worksheet[columna].comment = Comment(
+            "Opcional. Si completas este dato, completa también el campo "
+            "complementario para definir el usuario de acceso.",
+            "FVC",
+        )
     worksheet.append([
         "12345678",
         "Nombre del deportista",
@@ -399,6 +417,10 @@ def descargar_plantilla_excel():
         "",
         "deportista@example.com",
         "acudiente@example.com",
+        "",
+        "",
+        "",
+        "",
     ])
     output = BytesIO()
     workbook.save(output)
@@ -624,8 +646,40 @@ def _procesar_importacion_alumnos_excel(
                 and headers["email_acudiente"] <= len(row)
                 else None
             )
+            username_parts = {
+                field: _valor_texto(
+                    row[headers[field] - 1]
+                    if headers.get(field) and headers[field] <= len(row)
+                    else None
+                )
+                for field in (
+                    "primer_nombre_deportista",
+                    "primer_apellido_deportista",
+                    "primer_nombre_acudiente",
+                    "primer_apellido_acudiente",
+                )
+            }
             documento = _valor_texto(record.get("documento"))
             try:
+                for nombre_field, apellido_field, label in (
+                    (
+                        "primer_nombre_deportista",
+                        "primer_apellido_deportista",
+                        "deportista",
+                    ),
+                    (
+                        "primer_nombre_acudiente",
+                        "primer_apellido_acudiente",
+                        "acudiente",
+                    ),
+                ):
+                    if bool(username_parts[nombre_field]) != bool(
+                        username_parts[apellido_field]
+                    ):
+                        raise ValueError(
+                            f"Completa el primer nombre y el primer apellido del {label}, "
+                            "o deja ambos campos vacíos."
+                        )
                 documento_normalizado = (
                     normalizar_documento_acceso(documento) if documento else None
                 )
@@ -693,6 +747,10 @@ def _procesar_importacion_alumnos_excel(
                 "alumno": alumno,
                 "email": email_deportista,
                 "email_acudiente": email_acudiente,
+                "primer_nombre_deportista": username_parts["primer_nombre_deportista"],
+                "primer_apellido_deportista": username_parts["primer_apellido_deportista"],
+                "primer_nombre_acudiente": username_parts["primer_nombre_acudiente"],
+                "primer_apellido_acudiente": username_parts["primer_apellido_acudiente"],
             })
 
         trabajo.filas_procesadas = trabajo.total_filas
@@ -776,6 +834,8 @@ def _procesar_importacion_alumnos_excel(
                         alumno_id=alumno.id,
                         activo=bool(alumno.documento),
                         pendiente_documento=not bool(alumno.documento),
+                        primer_nombre_usuario=candidato["primer_nombre_deportista"],
+                        primer_apellido_usuario=candidato["primer_apellido_deportista"],
                     )
                     if clave_temporal:
                         correos_pendientes.append({
@@ -806,6 +866,8 @@ def _procesar_importacion_alumnos_excel(
                                 alumno_id=alumno.id,
                                 activo=bool(alumno.documento),
                                 pendiente_documento=not bool(alumno.documento),
+                                primer_nombre_usuario=candidato["primer_nombre_acudiente"],
+                                primer_apellido_usuario=candidato["primer_apellido_acudiente"],
                             )
                             acudientes_nuevos[email_acudiente] = acudiente
                             if clave_acudiente:

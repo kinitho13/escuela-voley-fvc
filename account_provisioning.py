@@ -38,36 +38,41 @@ def _username_disponible(db: Session, base: str) -> str:
     return candidato
 
 
-def generar_username(nombre: str, identificador: str, db: Session) -> str:
-    nombre_normalizado = (
-        normalize("NFKD", nombre)
-        .encode("ascii", "ignore")
-        .decode("ascii")
-        .lower()
-    )
+def generar_username(
+    nombre: str,
+    identificador: str,
+    db: Session,
+    *,
+    primer_nombre: str | None = None,
+    primer_apellido: str | None = None,
+) -> str:
+    def normalizar_partes(valor: str) -> list[str]:
+        nombre_normalizado = (
+            normalize("NFKD", valor)
+            .encode("ascii", "ignore")
+            .decode("ascii")
+            .lower()
+        )
+        return re.findall(r"[a-z0-9]+", nombre_normalizado)
 
-    partes = re.findall(r"[a-z0-9]+", nombre_normalizado)
+    partes = normalizar_partes(nombre)
+    if primer_nombre and primer_apellido:
+        partes_nombre = normalizar_partes(primer_nombre)
+        partes_apellido = normalizar_partes(primer_apellido)
+        if partes_nombre and partes_apellido:
+            return _username_disponible(
+                db,
+                f"{partes_nombre[0]}.{partes_apellido[0]}",
+            )
 
     if not partes:
         return _username_disponible(db, "usuario")
 
     primer_nombre = partes[0]
-    apellido = partes[-1]
+    primer_apellido = partes[2] if len(partes) >= 4 else partes[-1]
+    return _username_disponible(db, f"{primer_nombre}.{primer_apellido}")
 
-    for letra in primer_nombre:
-        base = f"{letra}.{apellido}"[:50]
 
-        existente = db.query(models.UsuarioModel.id).filter(
-            func.lower(models.UsuarioModel.username) == base.lower()
-        ).first()
-
-        if not existente:
-            return base
-
-    return _username_disponible(
-        db,
-        f"{primer_nombre[0]}.{apellido}"
-    )
 def crear_cuenta_con_acceso_temporal(
     db: Session,
     *,
@@ -78,11 +83,19 @@ def crear_cuenta_con_acceso_temporal(
     alumno_id: int,
     activo: bool = True,
     pendiente_documento: bool = False,
+    primer_nombre_usuario: str | None = None,
+    primer_apellido_usuario: str | None = None,
 ):
     email_normalizado = normalizar_email(email)
     clave_aleatoria_no_enviada = secrets.token_urlsafe(48)
     usuario = models.UsuarioModel(
-        username=generar_username(nombre, identificador, db),
+        username=generar_username(
+            nombre,
+            identificador,
+            db,
+            primer_nombre=primer_nombre_usuario,
+            primer_apellido=primer_apellido_usuario,
+        ),
         email=email_normalizado,
         hashed_password=obtener_password_hash(clave_aleatoria_no_enviada),
         rol=rol,

@@ -19,6 +19,12 @@ def crear_excel(filas, incluir_correos=True):
     ]
     if incluir_correos:
         encabezados.extend(["Correo deportista", "Correo acudiente"])
+        encabezados.extend([
+            "Primer nombre deportista",
+            "Primer apellido deportista",
+            "Primer nombre acudiente",
+            "Primer apellido acudiente",
+        ])
     worksheet.append(encabezados)
     for fila in filas:
         worksheet.append(fila if incluir_correos else fila[:7])
@@ -109,7 +115,7 @@ def test_importa_excel_crea_accesos_y_reporta_filas_duplicadas_o_invalidas(
 
     archivo = crear_excel([
         ["100", "Documento existente", "Juvenil", None, None, None, None, "existente@example.com", "guardian100@example.com"],
-        ["200", "María Vóley", "Juvenil", "12/05/2011", "3001234567", "Ana Vóley", "3007654321", "maria@example.com", "ana@example.com"],
+        ["200", "María Fernanda Gómez Ruiz", "Juvenil", "12/05/2011", "3001234567", "Ana Vóley", "3007654321", "maria@example.com", "ana@example.com", "María", "Gómez", "Ana", "Vóley"],
         ["200", "Documento repetido en archivo", "Mayores", None, None, None, None, "duplicado@example.com", "guardian-duplicado@example.com"],
         ["300", None, "Infantil", None, None, None, None, "sin-nombre@example.com", "guardian300@example.com"],
         ["400", "Fecha inválida", "Infantil", 0, None, None, None, "fecha@example.com", "guardian400@example.com"],
@@ -132,6 +138,8 @@ def test_importa_excel_crea_accesos_y_reporta_filas_duplicadas_o_invalidas(
     usuario_acudiente = next(item for item in usuarios if item["email"] == "ana@example.com")
     assert usuario_deportista["rol"] == "alumno"
     assert usuario_acudiente["rol"] == "acudiente"
+    assert usuario_deportista["username"] == "maria.gomez"
+    assert usuario_acudiente["username"] == "ana.voley"
     assert usuario_deportista["alumno_ids"] == usuario_acudiente["alumno_ids"]
 
     correo = next(item for item in enviados if item[0] == "maria@example.com")
@@ -162,7 +170,17 @@ def test_descarga_plantilla_excel(client, auth_headers):
         "Sexo",
         "Fecha nacimiento",
     )
-    assert encabezados[-2:] == ("Correo deportista", "Correo acudiente")
+    assert encabezados[7:9] == ("Correo deportista", "Correo acudiente")
+    assert encabezados[9:13] == (
+        "Primer nombre deportista",
+        "Primer apellido deportista",
+        "Primer nombre acudiente",
+        "Primer apellido acudiente",
+    )
+    workbook.close()
+
+    workbook = load_workbook(BytesIO(response.content), read_only=False)
+    assert "primer_nombre.primer_apellido" in workbook.active["B1"].comment.text
     workbook.close()
 
 

@@ -33,7 +33,7 @@ def test_inscripcion_publica_crea_deportista_cuenta_y_envia_acceso(client, monke
     datos = respuesta.json()
     assert datos["correo_enviado"] is True
     assert datos["correo_acudiente_enviado"] is True
-    assert datos["usuario"] == "laura.gomez.1098765432"
+    assert datos["usuario"] == "laura.gomez"
     assert len(enviados) == 2
     assert enviados[0][0] == "laura@example.com"
     assert "Clave temporal:" in enviados[0][2]
