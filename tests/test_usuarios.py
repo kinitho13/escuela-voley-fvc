@@ -1,6 +1,7 @@
 from datetime import date, timedelta
 
 from routers import auth as auth_router
+from routers import alumnos as alumnos_router
 from routers import inscripciones
 
 
@@ -437,6 +438,63 @@ def test_cuentas_de_alumno_requieren_una_ficha_unica(client, auth_headers):
     datos["username"] = "segunda-cuenta"
     datos["email"] = "segunda-cuenta@example.com"
     assert client.post("/usuarios/", json=datos, headers=auth_headers).status_code == 409
+
+
+def test_acceso_a_ficha_incompleta_se_activa_al_completar_documento(
+    client, auth_headers, monkeypatch
+):
+    alumno = client.post(
+        "/alumnos/",
+        json={"nombre_completo": "Deportista pendiente"},
+        headers=auth_headers,
+    ).json()
+    acceso = client.post(
+        "/usuarios/",
+        json={
+            "username": "acceso-pendiente",
+            "email": "acceso-pendiente@example.com",
+            "password": "secure-pass",
+            "rol": "alumno",
+            "alumno_ids": [alumno["id"]],
+        },
+        headers=auth_headers,
+    )
+    assert acceso.status_code == 201
+    assert acceso.json()["activo"] is False
+
+    activar_antes = client.put(
+        f"/usuarios/{acceso.json()['id']}",
+        json={
+            "username": "acceso-pendiente",
+            "email": "acceso-pendiente@example.com",
+            "password": None,
+            "rol": "alumno",
+            "activo": True,
+            "alumno_ids": [alumno["id"]],
+        },
+        headers=auth_headers,
+    )
+    assert activar_antes.status_code == 409
+
+    claves_enviadas = []
+    monkeypatch.setattr(
+        alumnos_router,
+        "emitir_clave_temporal_restauracion",
+        lambda db, usuario: claves_enviadas.append(usuario.email) or True,
+    )
+    completar = client.put(
+        f"/alumnos/{alumno['id']}",
+        json={
+            "documento": "99119999",
+            "nombre_completo": "Deportista pendiente",
+        },
+        headers=auth_headers,
+    )
+    assert completar.status_code == 200
+    actualizado = client.get("/usuarios/", headers=auth_headers).json()
+    cuenta = next(item for item in actualizado if item["id"] == acceso.json()["id"])
+    assert cuenta["activo"] is True
+    assert claves_enviadas == ["acceso-pendiente@example.com"]
 
 
 def test_ficha_vinculada_no_se_elimina_hasta_quitar_su_cuenta(client, auth_headers):

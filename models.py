@@ -15,6 +15,9 @@ class Usuario(Base):
     rol = Column(String(30), default="administrador")
     activo = Column(Boolean, default=True)
     desactivado_por_mora = Column(Boolean, nullable=False, default=False, server_default="false")
+    desactivado_por_ficha_incompleta = Column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     valor_hora = Column(Numeric(10, 2), nullable=False, default=0)
     token_version = Column(Integer, nullable=False, default=0, server_default="0")
 
@@ -73,7 +76,7 @@ class Alumno(Base):
     __tablename__ = "alumnos"
 
     id = Column(Integer, primary_key=True, index=True)
-    documento = Column(String(20), unique=True, index=True, nullable=False)
+    documento = Column(String(20), unique=True, index=True, nullable=True)
     nombre_completo = Column(String(120), nullable=False)
     fecha_nacimiento = Column(Date, nullable=True)
     sexo = Column(String(20), nullable=True)

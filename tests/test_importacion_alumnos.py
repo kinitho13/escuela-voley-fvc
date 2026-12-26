@@ -224,6 +224,54 @@ def test_importa_fichas_sin_columnas_de_correo_sin_crear_accesos(
     assert [item["email"] for item in usuarios if item["rol"] != "administrador"] == []
 
 
+def test_importa_ficha_sin_documento_con_accesos_inactivos_hasta_completar(
+    client, auth_headers, monkeypatch
+):
+    monkeypatch.setattr(
+        alumnos_router,
+        "validar_configuracion_smtp",
+        lambda: (_ for _ in ()).throw(AssertionError("No se envían accesos incompletos.")),
+    )
+    claves_enviadas = []
+    monkeypatch.setattr(
+        alumnos_router,
+        "emitir_clave_temporal_restauracion",
+        lambda db, usuario: claves_enviadas.append(usuario.email) or True,
+    )
+    archivo = crear_excel([
+        [None, "Ficha incompleta", "Infantil", None, None, None, None,
+         "deportista@example.com", "acudiente@example.com"],
+    ])
+
+    resultado = importar_excel(client, archivo, auth_headers)
+
+    assert resultado["importados"] == 1
+    assert resultado["fichas_sin_documento"] == 1
+    assert resultado["cuentas_deportistas_creadas"] == 1
+    assert resultado["cuentas_acudientes_nuevas"] == 1
+    assert resultado["accesos_inactivos_por_documento_pendiente"] == 2
+    assert client.get("/alumnos/", headers=auth_headers).json()[0]["documento"] is None
+    usuarios = client.get("/usuarios/", headers=auth_headers).json()
+    accesos = [item for item in usuarios if item["rol"] != "administrador"]
+    assert len(accesos) == 2
+    assert all(not item["activo"] for item in accesos)
+    assert claves_enviadas == []
+
+    alumno = client.get("/alumnos/", headers=auth_headers).json()[0]
+    completado = client.put(
+        f"/alumnos/{alumno['id']}",
+        json={"documento": "801", "nombre_completo": alumno["nombre_completo"]},
+        headers=auth_headers,
+    )
+    assert completado.status_code == 200
+    accesos = [
+        item for item in client.get("/usuarios/", headers=auth_headers).json()
+        if item["rol"] != "administrador"
+    ]
+    assert all(item["activo"] for item in accesos)
+    assert set(claves_enviadas) == {"deportista@example.com", "acudiente@example.com"}
+
+
 def test_importa_ficha_y_crea_acceso_solo_para_quien_tiene_correo(
     client, auth_headers, monkeypatch
 ):

@@ -29,6 +29,8 @@ def documento_tiene_restriccion(db: Session, documento: str) -> bool:
 
 
 def _documento_coincide(documento: str, documento_normalizado: str) -> bool:
+    if not isinstance(documento, str) or not documento.strip():
+        return False
     try:
         return normalizar_documento_acceso(documento) == documento_normalizado
     except ValueError:
@@ -36,6 +38,8 @@ def _documento_coincide(documento: str, documento_normalizado: str) -> bool:
 
 
 def documento_en_restricciones(documento: str, restricciones: set[str]) -> bool:
+    if not isinstance(documento, str) or not documento.strip():
+        return False
     try:
         return normalizar_documento_acceso(documento) in restricciones
     except ValueError:

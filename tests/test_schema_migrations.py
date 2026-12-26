@@ -4,10 +4,12 @@ from sqlalchemy import create_engine, inspect, text
 
 from main import (
     actualizar_esquema_asistencias,
+    actualizar_documento_alumno_opcional,
     actualizar_esquema_kits,
     actualizar_esquema_numero_pago,
     actualizar_esquema_seguimiento_kits,
     actualizar_esquema_suspension_mora,
+    actualizar_esquema_acceso_ficha_incompleta,
     actualizar_esquema_suscripciones,
 )
 
@@ -164,6 +166,84 @@ def test_actualizar_esquema_agrega_marca_de_suspension_por_mora():
                 "SELECT desactivado_por_mora FROM usuarios WHERE id = 1"
             )).scalar_one()
         assert not marca
+    finally:
+        db_engine.dispose()
+
+
+def test_migrar_marca_de_acceso_por_ficha_incompleta():
+    db_engine = create_engine("sqlite://")
+    try:
+        with db_engine.begin() as conexion:
+            conexion.execute(text(
+                "CREATE TABLE usuarios (id INTEGER PRIMARY KEY, activo BOOLEAN)"
+            ))
+            conexion.execute(text("INSERT INTO usuarios (id, activo) VALUES (1, TRUE)"))
+
+        actualizar_esquema_acceso_ficha_incompleta(db_engine)
+        actualizar_esquema_acceso_ficha_incompleta(db_engine)
+
+        with db_engine.connect() as conexion:
+            fila = conexion.execute(text(
+                "SELECT activo, desactivado_por_ficha_incompleta "
+                "FROM usuarios WHERE id = 1"
+            )).one()
+        assert fila == (1, 0)
+    finally:
+        db_engine.dispose()
+
+
+def test_migrar_documento_de_alumno_a_opcional_preserva_datos_e_indices():
+    db_engine = create_engine("sqlite://")
+    try:
+        with db_engine.connect() as conexion:
+            conexion.exec_driver_sql("PRAGMA foreign_keys=ON")
+            conexion.commit()
+        with db_engine.begin() as conexion:
+            conexion.execute(text(
+                "CREATE TABLE alumnos (id INTEGER PRIMARY KEY, "
+                "documento VARCHAR(20) NOT NULL, nombre_completo VARCHAR(120) NOT NULL)"
+            ))
+            conexion.execute(text(
+                "CREATE UNIQUE INDEX ix_alumnos_documento ON alumnos (documento)"
+            ))
+            conexion.execute(text(
+                "CREATE TABLE asistencias (id INTEGER PRIMARY KEY, alumno_id INTEGER "
+                "NOT NULL REFERENCES alumnos(id))"
+            ))
+            conexion.execute(text(
+                "INSERT INTO alumnos (id, documento, nombre_completo) "
+                "VALUES (1, '100', 'Deportista existente')"
+            ))
+            conexion.execute(text(
+                "INSERT INTO asistencias (id, alumno_id) VALUES (1, 1)"
+            ))
+
+        actualizar_documento_alumno_opcional(db_engine)
+        actualizar_documento_alumno_opcional(db_engine)
+
+        assert next(
+            columna["nullable"]
+            for columna in inspect(db_engine).get_columns("alumnos")
+            if columna["name"] == "documento"
+        )
+        with db_engine.begin() as conexion:
+            conexion.execute(text(
+                "INSERT INTO alumnos (id, documento, nombre_completo) "
+                "VALUES (2, NULL, 'Ficha pendiente uno'), (3, NULL, 'Ficha pendiente dos')"
+            ))
+            documento_existente = conexion.execute(text(
+                "SELECT documento FROM alumnos WHERE id = 1"
+            )).scalar_one()
+            alumno_asistencia = conexion.execute(text(
+                "SELECT alumno_id FROM asistencias WHERE id = 1"
+            )).scalar_one()
+            indices = inspect(db_engine).get_indexes("alumnos")
+
+        assert documento_existente == "100"
+        assert alumno_asistencia == 1
+        assert any(indice["name"] == "ix_alumnos_documento" for indice in indices)
+        with db_engine.connect() as conexion:
+            assert conexion.exec_driver_sql("PRAGMA foreign_key_check").first() is None
     finally:
         db_engine.dispose()
 

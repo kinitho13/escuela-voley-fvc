@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
-from sqlalchemy import inspect, text
+from sqlalchemy import MetaData, Table, inspect, text
 
 from database import engine, Base, get_db, SessionLocal
 from routers import alumnos, planes, suscripciones, pagos, asistencias, reportes, auth, usuarios, respaldos, evaluaciones, sesiones, inscripciones, finanzas, kits, horas_coach, diagnostico_brevo
@@ -204,6 +204,24 @@ def actualizar_esquema_suspension_mora(db_engine=engine):
 actualizar_esquema_suspension_mora()
 
 
+def actualizar_esquema_acceso_ficha_incompleta(db_engine=engine):
+    if "usuarios" not in inspect(db_engine).get_table_names():
+        return
+    columnas = {
+        columna["name"]
+        for columna in inspect(db_engine).get_columns("usuarios")
+    }
+    if "desactivado_por_ficha_incompleta" not in columnas:
+        with db_engine.begin() as conexion:
+            conexion.execute(text(
+                "ALTER TABLE usuarios ADD COLUMN "
+                "desactivado_por_ficha_incompleta BOOLEAN NOT NULL DEFAULT FALSE"
+            ))
+
+
+actualizar_esquema_acceso_ficha_incompleta()
+
+
 def actualizar_esquema_evaluaciones(db_engine=engine):
     if "evaluaciones" not in inspect(db_engine).get_table_names():
         return
@@ -320,6 +338,80 @@ def actualizar_avatar_alumnos(db_engine=engine):
 
 
 actualizar_avatar_alumnos()
+
+
+def actualizar_documento_alumno_opcional(db_engine=engine):
+    if "alumnos" not in inspect(db_engine).get_table_names():
+        return
+    documento = next(
+        (
+            columna
+            for columna in inspect(db_engine).get_columns("alumnos")
+            if columna["name"] == "documento"
+        ),
+        None,
+    )
+    if documento is None or documento["nullable"]:
+        return
+
+    if db_engine.dialect.name == "postgresql":
+        with db_engine.begin() as conexion:
+            conexion.execute(text(
+                "ALTER TABLE alumnos ALTER COLUMN documento DROP NOT NULL"
+            ))
+        return
+
+    if db_engine.dialect.name != "sqlite":
+        raise RuntimeError(
+            f"No se puede permitir documento pendiente en {db_engine.dialect.name}."
+        )
+
+    tabla = Table("alumnos", MetaData(), autoload_with=db_engine)
+    temporal = tabla.to_metadata(MetaData(), name="alumnos_documento_opcional")
+    temporal.c.documento.nullable = True
+    temporal.indexes.clear()
+    preparador = db_engine.dialect.identifier_preparer
+    columnas = ", ".join(preparador.quote(columna.name) for columna in tabla.columns)
+
+    with db_engine.connect() as conexion:
+        objetos = conexion.execute(text(
+            "SELECT sql FROM sqlite_master "
+            "WHERE tbl_name = 'alumnos' AND type IN ('index', 'trigger') "
+            "AND sql IS NOT NULL"
+        )).scalars().all()
+        foreign_keys = bool(conexion.exec_driver_sql("PRAGMA foreign_keys").scalar())
+        conexion.commit()
+        if foreign_keys:
+            conexion.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            conexion.commit()
+        try:
+            with conexion.begin():
+                temporal.create(conexion)
+                conexion.exec_driver_sql(
+                    f"INSERT INTO alumnos_documento_opcional ({columnas}) "
+                    f"SELECT {columnas} FROM alumnos"
+                )
+                conexion.exec_driver_sql("DROP TABLE alumnos")
+                conexion.exec_driver_sql(
+                    "ALTER TABLE alumnos_documento_opcional RENAME TO alumnos"
+                )
+                for objeto in objetos:
+                    conexion.exec_driver_sql(objeto)
+        finally:
+            if foreign_keys:
+                conexion.exec_driver_sql("PRAGMA foreign_keys=ON")
+                conexion.commit()
+
+    with db_engine.connect() as conexion:
+        violacion = conexion.exec_driver_sql("PRAGMA foreign_key_check").first()
+        if violacion:
+            raise RuntimeError(
+                "La migración de documento opcional dejó referencias inválidas "
+                "en la tabla alumnos."
+            )
+
+
+actualizar_documento_alumno_opcional()
 
 
 def actualizar_esquema_asistencias(db_engine=engine):

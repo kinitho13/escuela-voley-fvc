@@ -76,6 +76,8 @@ def crear_cuenta_con_acceso_temporal(
     email: str,
     rol: str,
     alumno_id: int,
+    activo: bool = True,
+    pendiente_documento: bool = False,
 ):
     email_normalizado = normalizar_email(email)
     clave_aleatoria_no_enviada = secrets.token_urlsafe(48)
@@ -84,11 +86,15 @@ def crear_cuenta_con_acceso_temporal(
         email=email_normalizado,
         hashed_password=obtener_password_hash(clave_aleatoria_no_enviada),
         rol=rol,
-        activo=True,
+        activo=activo,
+        desactivado_por_ficha_incompleta=pendiente_documento,
     )
     db.add(usuario)
     db.flush()
     db.add(models.UsuarioAlumnoModel(usuario_id=usuario.id, alumno_id=alumno_id))
+
+    if not activo:
+        return usuario, None
 
     clave_temporal = secrets.token_urlsafe(24)
     ahora = datetime.now(timezone.utc)

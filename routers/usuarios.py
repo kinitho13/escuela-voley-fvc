@@ -118,6 +118,7 @@ class UsuarioResponse(UsuarioBase):
 
     id: int
     activo: bool
+    desactivado_por_ficha_incompleta: bool = False
     alumno_ids: list[int] = Field(default_factory=list)
     documentos_entrenador: list[str] = Field(default_factory=list)
 
@@ -198,6 +199,15 @@ def _ids_alumno(db: Session, usuario_id: int) -> list[int]:
         .order_by(models.UsuarioAlumnoModel.alumno_id)
         .all()
     ]
+
+
+def _hay_deportistas_sin_documento(db: Session, alumno_ids: list[int]) -> bool:
+    if not alumno_ids:
+        return False
+    return db.query(models.AlumnoModel.id).filter(
+        models.AlumnoModel.id.in_(alumno_ids),
+        models.AlumnoModel.documento.is_(None),
+    ).first() is not None
 
 
 def _respuesta_usuario(db: Session, usuario: models.UsuarioModel) -> dict:
@@ -369,12 +379,17 @@ def crear_usuario(
         db.flush()
         alumno_ids.append(deportista.id)
     alumno_ids = _validar_alumnos_vinculados(db, datos.rol, alumno_ids)
+    ficha_incompleta = (
+        datos.rol in {"alumno", "acudiente"}
+        and _hay_deportistas_sin_documento(db, alumno_ids)
+    )
     usuario = models.UsuarioModel(
         username=datos.username,
         email=datos.email,
         hashed_password=obtener_password_hash(datos.password),
         rol=datos.rol,
-        activo=True,
+        activo=not ficha_incompleta,
+        desactivado_por_ficha_incompleta=ficha_incompleta,
         valor_hora=datos.valor_hora if datos.rol == "entrenador" else 0,
     )
     db.add(usuario)
@@ -417,6 +432,13 @@ def actualizar_usuario(
         usuario.id,
         permitir_inactivos=permitir_inactivos,
     )
+    if datos.activo and datos.rol in {"alumno", "acudiente"} and (
+        _hay_deportistas_sin_documento(db, alumno_ids)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Completa el documento de los deportistas vinculados antes de activar este acceso.",
+        )
     nuevo_rol = datos.rol
     nuevo_estado = datos.activo
     if usuario.rol == "administrador" and usuario.activo and (
@@ -432,6 +454,7 @@ def actualizar_usuario(
     usuario.valor_hora = datos.valor_hora if nuevo_rol == "entrenador" else 0
     if cambio_estado_o_rol:
         usuario.desactivado_por_mora = False
+        usuario.desactivado_por_ficha_incompleta = False
         usuario.token_version += 1
     if datos.password:
         usuario.hashed_password = obtener_password_hash(datos.password)

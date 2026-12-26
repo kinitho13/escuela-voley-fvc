@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from access_restrictions import (
     aplicar_restriccion,
+    documento_en_restricciones,
     documentos_restringidos,
     normalizar_documento_acceso,
 )
@@ -38,7 +39,13 @@ from avatar_storage import (
 )
 from database import SessionLocal, get_db
 from email_service import EmailError, validar_configuracion_smtp
-from routers.auth import alumnos_accesibles, exigir_roles, get_current_user, puede_acceder_alumno
+from routers.auth import (
+    alumnos_accesibles,
+    emitir_clave_temporal_restauracion,
+    exigir_roles,
+    get_current_user,
+    puede_acceder_alumno,
+)
 from routers.evaluaciones import Evaluacion as EvaluacionModel
 from routers.suscripciones import actualizar_estados_vencidos, respuestas_suscripciones
 import models
@@ -56,7 +63,7 @@ MAX_EXCEL_ROWS = 2000
 
 
 class AlumnoCreate(BaseModel):
-    documento: str = Field(..., min_length=1, max_length=20)
+    documento: Optional[str] = Field(None, max_length=20)
     nombre_completo: str = Field(..., max_length=120)
     fecha_nacimiento: Optional[date] = None
     sexo: Optional[Literal["Masculino", "Femenino"]] = None
@@ -68,8 +75,18 @@ class AlumnoCreate(BaseModel):
     @field_validator("documento")
     @classmethod
     def validar_documento(cls, value):
+        if value is None or not value.strip():
+            return None
         normalizar_documento_acceso(value)
         return value.strip()
+
+    @field_validator("nombre_completo")
+    @classmethod
+    def validar_nombre_completo(cls, value):
+        nombre = value.strip()
+        if not nombre:
+            raise ValueError("Ingresa el nombre completo del deportista.")
+        return nombre
 
 
 class AlumnoEstadoUpdate(BaseModel):
@@ -543,7 +560,7 @@ def _procesar_importacion_alumnos_excel(
             if name:
                 headers[name] = index
 
-        required = {"documento", "nombre_completo"}
+        required = {"nombre_completo"}
         missing = sorted(required - headers.keys())
         if missing:
             raise HTTPException(
@@ -609,17 +626,19 @@ def _procesar_importacion_alumnos_excel(
             )
             documento = _valor_texto(record.get("documento"))
             try:
-                documento_normalizado = normalizar_documento_acceso(documento or "")
+                documento_normalizado = (
+                    normalizar_documento_acceso(documento) if documento else None
+                )
             except ValueError as error:
                 errores.append({"fila": row_number, "error": str(error)})
                 continue
-            if documento_normalizado in existing_documents:
+            if documento_normalizado and documento_normalizado in existing_documents:
                 omitidos.append({
                     "fila": row_number,
                     "motivo": f"Ya existe un deportista con el documento {documento}.",
                 })
                 continue
-            if documento_normalizado in seen_documents:
+            if documento_normalizado and documento_normalizado in seen_documents:
                 omitidos.append({
                     "fila": row_number,
                     "motivo": f"Documento repetido en el archivo: {documento}.",
@@ -641,7 +660,10 @@ def _procesar_importacion_alumnos_excel(
                 acudiente_existente = usuarios_existentes.get(email_acudiente) if email_acudiente else None
                 if acudiente_existente and (
                     acudiente_existente.rol != "acudiente"
-                    or not acudiente_existente.activo
+                    or (
+                        not acudiente_existente.activo
+                        and not acudiente_existente.desactivado_por_ficha_incompleta
+                    )
                 ):
                     raise ValueError(
                         "El correo del acudiente ya pertenece a otra cuenta o está inactiva."
@@ -662,7 +684,8 @@ def _procesar_importacion_alumnos_excel(
                 detail = error.errors() if isinstance(error, ValidationError) else str(error)
                 errores.append({"fila": row_number, "error": str(detail)})
                 continue
-            seen_documents.add(documento_normalizado)
+            if documento_normalizado:
+                seen_documents.add(documento_normalizado)
             if email_deportista:
                 seen_student_emails.add(email_deportista)
             candidatos.append({
@@ -695,6 +718,7 @@ def _procesar_importacion_alumnos_excel(
 
         requiere_correo = any(
             (candidato["email"] or candidato["email_acudiente"])
+            and candidato["alumno"].documento
             and normalizar_documento_acceso(candidato["alumno"].documento)
             not in documentos_con_restriccion
             for candidato in candidatos_validos
@@ -717,6 +741,8 @@ def _procesar_importacion_alumnos_excel(
         accesos_restringidos = 0
         fichas_sin_correo_deportista = 0
         fichas_sin_correo_acudiente = 0
+        fichas_sin_documento = 0
+        accesos_inactivos_por_documento_pendiente = 0
         fichas_sin_acceso_acudiente_por_correo_compartido = 0
         try:
             total_candidatos = len(candidatos_validos)
@@ -724,7 +750,11 @@ def _procesar_importacion_alumnos_excel(
                 alumno = models.AlumnoModel(**preparar_alumno(candidato["alumno"]))
                 db.add(alumno)
                 db.flush()
-                if normalizar_documento_acceso(alumno.documento) in documentos_con_restriccion:
+                if not alumno.documento:
+                    fichas_sin_documento += 1
+                if alumno.documento and normalizar_documento_acceso(
+                    alumno.documento
+                ) in documentos_con_restriccion:
                     deportistas_importados += 1
                     accesos_restringidos += 1
                     if indice % 10 == 0 or indice == total_candidatos:
@@ -740,19 +770,24 @@ def _procesar_importacion_alumnos_excel(
                     usuario, clave_temporal = crear_cuenta_con_acceso_temporal(
                         db,
                         nombre=alumno.nombre_completo,
-                        identificador=alumno.documento,
+                        identificador=alumno.documento or candidato["email"].split("@", 1)[0],
                         email=candidato["email"],
                         rol="alumno",
                         alumno_id=alumno.id,
+                        activo=bool(alumno.documento),
+                        pendiente_documento=not bool(alumno.documento),
                     )
-                    correos_pendientes.append({
-                        "filas": [candidato["fila"]],
-                        "rol": "deportista",
-                        "usuario": usuario,
-                        "nombre": alumno.nombre_completo,
-                        "clave_temporal": clave_temporal,
-                    })
+                    if clave_temporal:
+                        correos_pendientes.append({
+                            "filas": [candidato["fila"]],
+                            "rol": "deportista",
+                            "usuario": usuario,
+                            "nombre": alumno.nombre_completo,
+                            "clave_temporal": clave_temporal,
+                        })
                     cuentas_deportistas_creadas += 1
+                    if not alumno.documento:
+                        accesos_inactivos_por_documento_pendiente += 1
                 else:
                     fichas_sin_correo_deportista += 1
 
@@ -769,29 +804,35 @@ def _procesar_importacion_alumnos_excel(
                                 email=email_acudiente,
                                 rol="acudiente",
                                 alumno_id=alumno.id,
+                                activo=bool(alumno.documento),
+                                pendiente_documento=not bool(alumno.documento),
                             )
                             acudientes_nuevos[email_acudiente] = acudiente
-                            correos_pendientes.append({
-                                "filas": [candidato["fila"]],
-                                "rol": "acudiente",
-                                "usuario": acudiente,
-                                "nombre": alumno.nombre_acudiente or f"Acudiente de {alumno.nombre_completo}",
-                                "clave_temporal": clave_acudiente,
-                            })
+                            if clave_acudiente:
+                                correos_pendientes.append({
+                                    "filas": [candidato["fila"]],
+                                    "rol": "acudiente",
+                                    "usuario": acudiente,
+                                    "nombre": alumno.nombre_acudiente or f"Acudiente de {alumno.nombre_completo}",
+                                    "clave_temporal": clave_acudiente,
+                                })
+                            if not alumno.documento:
+                                accesos_inactivos_por_documento_pendiente += 1
                         else:
                             db.add(models.UsuarioAlumnoModel(
                                 usuario_id=acudiente.id,
                                 alumno_id=alumno.id,
                             ))
-                            aviso = avisos_acudientes_existentes.setdefault(
-                                email_acudiente,
-                                {
-                                    "usuario": acudiente,
-                                    "nombre": alumno.nombre_acudiente or "Acudiente",
-                                    "filas": [],
-                                },
-                            )
-                            aviso["filas"].append(candidato["fila"])
+                            if acudiente.activo:
+                                aviso = avisos_acudientes_existentes.setdefault(
+                                    email_acudiente,
+                                    {
+                                        "usuario": acudiente,
+                                        "nombre": alumno.nombre_acudiente or "Acudiente",
+                                        "filas": [],
+                                    },
+                                )
+                                aviso["filas"].append(candidato["fila"])
                     else:
                         db.add(models.UsuarioAlumnoModel(
                             usuario_id=acudiente.id,
@@ -900,6 +941,10 @@ def _procesar_importacion_alumnos_excel(
             "cuentas_acudientes_nuevas": len(acudientes_nuevos),
             "fichas_sin_correo_deportista": fichas_sin_correo_deportista,
             "fichas_sin_correo_acudiente": fichas_sin_correo_acudiente,
+            "fichas_sin_documento": fichas_sin_documento,
+            "accesos_inactivos_por_documento_pendiente": (
+                accesos_inactivos_por_documento_pendiente
+            ),
             "fichas_sin_acceso_acudiente_por_correo_compartido": (
                 fichas_sin_acceso_acudiente_por_correo_compartido
             ),
@@ -968,7 +1013,11 @@ def eliminar_restriccion_acceso(documento: str, db: Session = Depends(get_db)):
     dependencies=[Depends(exigir_roles("administrador", "colaborador"))],
 )
 def crear_alumno(alumno: AlumnoCreate, db: Session = Depends(get_db)):
-    db_existente = db.query(models.AlumnoModel).filter(models.AlumnoModel.documento == alumno.documento).first()
+    db_existente = None
+    if alumno.documento:
+        db_existente = db.query(models.AlumnoModel).filter(
+            models.AlumnoModel.documento == alumno.documento
+        ).first()
     if db_existente:
         raise HTTPException(status_code=400, detail="Ya existe un deportista con este documento.")
     nuevo_alumno = models.AlumnoModel(**preparar_alumno(alumno))
@@ -1038,6 +1087,48 @@ def historial_alumno(
     }
 
 
+def activar_accesos_de_ficha_completa(db: Session, alumno_id: int):
+    usuarios = db.query(models.UsuarioModel).join(
+        models.UsuarioAlumnoModel,
+        models.UsuarioAlumnoModel.usuario_id == models.UsuarioModel.id,
+    ).filter(
+        models.UsuarioAlumnoModel.alumno_id == alumno_id,
+        models.UsuarioModel.activo.is_(False),
+        models.UsuarioModel.desactivado_por_ficha_incompleta.is_(True),
+    ).all()
+    restricciones = documentos_restringidos(db)
+    activados = []
+    for usuario in usuarios:
+        documentos = db.query(models.AlumnoModel.documento).join(
+            models.UsuarioAlumnoModel,
+            models.UsuarioAlumnoModel.alumno_id == models.AlumnoModel.id,
+        ).filter(
+            models.UsuarioAlumnoModel.usuario_id == usuario.id,
+        ).all()
+        if not documentos or any(
+            not documento or documento_en_restricciones(documento, restricciones)
+            for (documento,) in documentos
+        ):
+            continue
+        usuario.activo = True
+        usuario.desactivado_por_ficha_incompleta = False
+        usuario.token_version += 1
+        activados.append(usuario)
+
+    if not activados:
+        return
+    db.commit()
+    for usuario in activados:
+        try:
+            emitir_clave_temporal_restauracion(db, usuario)
+        except EmailError:
+            logger.exception(
+                "Se activó el acceso al completar el documento, "
+                "pero no se pudo enviar la clave temporal usuario_id=%s",
+                usuario.id,
+            )
+
+
 @router.put(
     "/{alumno_id}",
     response_model=AlumnoResponse,
@@ -1048,10 +1139,17 @@ def actualizar_alumno(alumno_id: int, alumno: AlumnoCreate, db: Session = Depend
     if not alumno_db:
         raise HTTPException(status_code=404, detail="El deportista no existe.")
 
-    documento_existente = db.query(models.AlumnoModel).filter(
-        models.AlumnoModel.documento == alumno.documento,
-        models.AlumnoModel.id != alumno_id,
-    ).first()
+    if alumno_db.documento and not alumno.documento:
+        raise HTTPException(
+            status_code=400,
+            detail="No puedes quitar el documento de una ficha ya identificada.",
+        )
+    documento_existente = None
+    if alumno.documento:
+        documento_existente = db.query(models.AlumnoModel).filter(
+            models.AlumnoModel.documento == alumno.documento,
+            models.AlumnoModel.id != alumno_id,
+        ).first()
     if documento_existente:
         raise HTTPException(status_code=400, detail="Ya existe otro deportista con este documento.")
 
@@ -1059,6 +1157,8 @@ def actualizar_alumno(alumno_id: int, alumno: AlumnoCreate, db: Session = Depend
         setattr(alumno_db, field, value)
     db.commit()
     db.refresh(alumno_db)
+    if alumno_db.documento:
+        activar_accesos_de_ficha_completa(db, alumno_id)
     return alumno_db
 
 

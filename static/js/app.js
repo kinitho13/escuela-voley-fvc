@@ -106,6 +106,15 @@ const fechaCorta=valor=>{
 
 /* ---- lógica de alumnos y pagos ---- */
 const nom=a=>g(a,'nombre_completo')||(g(a,'nombre')+' '+g(a,'apellido'));
+const datosPendientesAlumno=a=>[
+  [!g(a,'documento'),'Documento'],
+  [!g(a,'fecha_nacimiento'),'Fecha de nacimiento'],
+  [!g(a,'sexo'),'Sexo'],
+  [!g(a,'categoria')||g(a,'categoria')==='Sin categoría','Categoría'],
+  [!g(a,'telefono'),'Teléfono del deportista'],
+  [!g(a,'nombre_acudiente'),'Nombre del acudiente'],
+  [!g(a,'telefono_acudiente'),'Teléfono del acudiente'],
+].filter(([falta])=>falta).map(([,campo])=>campo);
 const iniciales=a=>{
   const partes=nom(a).trim().split(/\s+/).filter(Boolean);
   return ((partes[0]?.[0]||'?')+(partes[1]?.[0]||'')).toUpperCase();
@@ -220,7 +229,7 @@ const proximaSesion=categoria=>S.sesiones
   .filter(item=>item.categoria===categoria&&new Date(item.fecha_hora)>=new Date())
   .sort((a,b)=>new Date(a.fecha_hora)-new Date(b.fecha_hora))[0];
 
-function nuevoAlumno(){F('Nuevo deportista',[{n:'documento',l:'Documento'},{n:'nombre_completo',l:'Nombre completo'},{n:'fecha_nacimiento',l:'Fecha de nacimiento',t:'date',r:0},{n:'sexo',l:'Sexo',o:[['Masculino','Masculino'],['Femenino','Femenino']]},{n:'nombre_acudiente',l:'Nombre del acudiente',r:0},{n:'telefono_acudiente',l:'WhatsApp del acudiente',t:'tel',r:0},{n:'telefono',l:'Teléfono del deportista',t:'tel',r:0}],v=>post('al',{...v,activo:true}))}
+function nuevoAlumno(){F('Nuevo deportista',[{n:'documento',l:'Documento (opcional)',r:0},{n:'nombre_completo',l:'Nombre completo'},{n:'fecha_nacimiento',l:'Fecha de nacimiento',t:'date',r:0},{n:'sexo',l:'Sexo',o:[['Masculino','Masculino'],['Femenino','Femenino']]},{n:'nombre_acudiente',l:'Nombre del acudiente',r:0},{n:'telefono_acudiente',l:'WhatsApp del acudiente',t:'tel',r:0},{n:'telefono',l:'Teléfono del deportista',t:'tel',r:0}],v=>post('al',{...v,documento:v.documento.trim()||null,activo:true}))}
 const fechaHoraLocal=fecha=>{
   if(!fecha)return'';
   const local=new Date(fecha);
@@ -479,7 +488,7 @@ function importarDeportistas(){
       const omitidos=(body.omitidos||[]).slice(0,5).map(item=>`Fila ${item.fila}: ${item.motivo}`).join('\n')
       const omitidosRestantes=Math.max(0,(body.omitidos||[]).length-5)
       const fallosCorreo=(body.correos_con_error||[]).slice(0,5).map(item=>`Filas ${(item.filas||[]).join(', ')} (${item.cuenta}): ${item.error}`).join('\n')
-      alert(`Importación terminada.\nDeportistas registrados: ${body.importados}.\nOmitidos porque el deportista ya estaba registrado o repetido en el archivo: ${body.omitidos_duplicados||0}.\nCuentas de deportistas creadas: ${body.cuentas_deportistas_creadas}.\nCuentas de acudiente nuevas: ${body.cuentas_acudientes_nuevas}.\nAcudientes con correo compartido con deportista (sin acceso adicional): ${body.fichas_sin_acceso_acudiente_por_correo_compartido||0}.\nFichas sin correo del deportista (sin acceso): ${body.fichas_sin_correo_deportista||0}.\nFichas sin correo del acudiente (sin acceso): ${body.fichas_sin_correo_acudiente||0}.\nAccesos restringidos: ${body.accesos_restringidos||0}.\nCorreos enviados: ${body.correos_enviados}.\nFilas con error: ${body.con_error}.${detalles?'\n\n'+detalles:''}${restantes?`\nY ${restantes} filas con error más.`:''}${omitidos?'\n\nFilas omitidas por duplicado:\n'+omitidos:''}${omitidosRestantes?`\nY ${omitidosRestantes} deportistas duplicados más.`:''}${fallosCorreo?'\n\nCorreos no enviados:\n'+fallosCorreo:''}`)
+      alert(`Importación terminada.\nDeportistas registrados: ${body.importados}.\nFichas sin documento: ${body.fichas_sin_documento||0}.\nAccesos creados inactivos por documento pendiente: ${body.accesos_inactivos_por_documento_pendiente||0}. Se activan al completar documento y nombre.\nOmitidos porque el deportista ya estaba registrado o repetido en el archivo: ${body.omitidos_duplicados||0}.\nCuentas de deportistas creadas: ${body.cuentas_deportistas_creadas}.\nCuentas de acudiente nuevas: ${body.cuentas_acudientes_nuevas}.\nAcudientes con correo compartido con deportista (sin acceso adicional): ${body.fichas_sin_acceso_acudiente_por_correo_compartido||0}.\nFichas sin correo del deportista (sin acceso): ${body.fichas_sin_correo_deportista||0}.\nFichas sin correo del acudiente (sin acceso): ${body.fichas_sin_correo_acudiente||0}.\nAccesos restringidos: ${body.accesos_restringidos||0}.\nCorreos enviados: ${body.correos_enviados}.\nFilas con error: ${body.con_error}.${detalles?'\n\n'+detalles:''}${restantes?`\nY ${restantes} filas con error más.`:''}${omitidos?'\n\nFilas omitidas por duplicado:\n'+omitidos:''}${omitidosRestantes?`\nY ${omitidosRestantes} deportistas duplicados más.`:''}${fallosCorreo?'\n\nCorreos no enviados:\n'+fallosCorreo:''}`)
     }catch(errorImportacion){
       if(errorImportacion!==0)error.textContent='No se pudo importar el archivo: '+errorImportacion.message
     }finally{
@@ -1907,7 +1916,7 @@ function editarAlumno(id){
   const d=$('#d');
   d.innerHTML=`<form id="form-editar-alumno" enctype="multipart/form-data"><h3>Editar datos · ${esc(nom(a))}</h3>
     <div class="avatar-edit-preview">${avatar(a)}</div>
-    <label>Documento<input name="documento" value="${esc(a.documento||'')}" maxlength="20" required></label>
+    <label>Documento (opcional)<input name="documento" value="${esc(a.documento||'')}" maxlength="20"></label>
     <label>Nombre completo<input name="nombre_completo" value="${esc(nom(a))}" maxlength="120" required></label>
     <label>Fecha de nacimiento<input name="fecha_nacimiento" type="date" value="${esc(a.fecha_nacimiento||'')}"></label>
     <label>Sexo<select name="sexo"><option value="">Sin especificar</option><option value="Masculino" ${a.sexo==='Masculino'?'selected':''}>Masculino</option><option value="Femenino" ${a.sexo==='Femenino'?'selected':''}>Femenino</option></select></label>
@@ -1932,7 +1941,7 @@ function editarAlumno(id){
     if(event.submitter.value!='ok')return d.close();
     const data=new FormData(form);
     const payload={
-      documento:data.get('documento').trim(),
+      documento:data.get('documento').trim()||null,
       nombre_completo:data.get('nombre_completo').trim(),
       sexo:data.get('sexo')||null,
       fecha_nacimiento:data.get('fecha_nacimiento')||null,
@@ -2101,7 +2110,7 @@ alumnos(){
     <label>Estado<select onchange="cambiarFiltro('alumnos','estado',this.value)">${opcionesFiltro([['','Todos'],['activo','Activos'],['inactivo','Inactivos']],filtro.estado)}</select></label>
     <button class="btn sec clear-filter" onclick="limpiarFiltros('alumnos')">Limpiar filtros</button>
   </div>
-  <div class="card"><p class="sub">${lista.length} de ${S.al.length} deportistas</p>${lista.length?lista.map(a=>{const e=est(a);return`<div class="r athlete-row">${avatar(a)}<a href="#alumno/${a.id}" style="color:inherit;text-decoration:none"><b>${nom(a)}</b><small>${g(a,'categoria')} · ${g(a,'telefono_acudiente','telefono')||'sin teléfono'}${act(a)?'':' · Inactivo'}</small></a><div class="athlete-actions"><span class="p ${e[1]}">${e[0]}</span>${puedeGestionar?`<button class="btn sec" aria-label="Eliminar deportista" title="Eliminar deportista" onclick="eliminarDeportista(${a.id})">${icon('trash',15)}<span>Eliminar</span></button>`:''}${administrador?`<button class="btn sec" onclick="cobrar(${a.id})">Cobrar</button>`:''}</div></div>`}).join(''):S.al.length?'<p class="empty">No hay deportistas que coincidan con los filtros.</p>':'<p class="empty">Aún no hay deportistas. Agrega el primero o impórtalos desde Excel.</p>'}</div>`;
+  <div class="card"><p class="sub">${lista.length} de ${S.al.length} deportistas</p>${lista.length?lista.map(a=>{const e=est(a),pendientes=datosPendientesAlumno(a);return`<div class="r athlete-row">${avatar(a)}<a href="#alumno/${a.id}" style="color:inherit;text-decoration:none"><b>${nom(a)}</b><small>${g(a,'categoria')} · ${g(a,'telefono_acudiente','telefono')||'sin teléfono'}${act(a)?'':' · Inactivo'}</small></a><div class="athlete-actions">${pendientes.length?`<span class="p w" title="${esc('Datos pendientes: '+pendientes.join(', '))}" aria-label="${esc('Datos pendientes: '+pendientes.join(', '))}">⚠ Incompleta</span>`:''}<span class="p ${e[1]}">${e[0]}</span>${puedeGestionar?`<button class="btn sec" aria-label="Eliminar deportista" title="Eliminar deportista" onclick="eliminarDeportista(${a.id})">${icon('trash',15)}<span>Eliminar</span></button>`:''}${administrador?`<button class="btn sec" onclick="cobrar(${a.id})">Cobrar</button>`:''}</div></div>`}).join(''):S.al.length?'<p class="empty">No hay deportistas que coincidan con los filtros.</p>':'<p class="empty">Aún no hay deportistas. Agrega el primero o impórtalos desde Excel.</p>'}</div>`;
 },
 portal(deportistaId,seccion='rendimiento'){
   const acudiente=S.me.rol==='acudiente';
@@ -2211,18 +2220,19 @@ accesos(){
     </div>
     <div class="card"><p class="sub">${lista.length} de ${S.usuarios.length} accesos</p>${lista.length?lista.map(usuario=>{
       const vinculados=(usuario.alumno_ids||[]).map(id=>S.al.find(a=>a.id===id)).filter(Boolean);
-      return`<div class="r access-row"><div class="access-summary"><b>${g(usuario,'username')}</b><small>${g(usuario,'email')} · ${rolNombre(usuario.rol)}${vinculados.length?' · '+vinculados.map(nom).join(', '):''}</small><span class="p ${usuario.activo?'ok':'e'}">${usuario.activo?'Activo':'Inactivo'}</span></div>
+      return`<div class="r access-row"><div class="access-summary"><b>${g(usuario,'username')}</b><small>${g(usuario,'email')} · ${rolNombre(usuario.rol)}${vinculados.length?' · '+vinculados.map(nom).join(', '):''}</small><span class="p ${usuario.activo?'ok':'e'}">${usuario.activo?'Activo':usuario.desactivado_por_ficha_incompleta?'Inactivo · falta documento':'Inactivo'}</span></div>
         <div class="access-actions"><button class="btn sec" aria-label="Editar acceso" title="Editar acceso" onclick="editarAcceso(${usuario.id})">${icon('edit',15)}<span>Editar</span></button>${usuario.rol==='entrenador'?`<button class="btn sec" aria-label="Documentos del coach" title="Documentos del coach" onclick="gestionarDocumentosCoach(${usuario.id})">${icon('file',15)}<span>Documentos</span></button>`:''}<button class="btn sec" aria-label="Enviar clave temporal" title="Enviar clave temporal" onclick="restablecerContrasenaAcceso(${usuario.id})" ${usuario.activo?'':'disabled'}>${icon('key',15)}<span>Clave temporal</span></button><button class="btn sec" aria-label="Cambiar contraseña" title="Cambiar contraseña" onclick="editarContrasena(${usuario.id})">${icon('lock',15)}<span>Cambiar clave</span></button>${usuario.id===S.me.id?'':`<button class="btn sec" aria-label="Eliminar acceso" title="Eliminar acceso" onclick="eliminarAcceso(${usuario.id})">${icon('trash',15)}<span>Eliminar</span></button>`}</div></div>`;
     }).join(''):S.usuarios.length?'<p class="empty">No hay accesos que coincidan con los filtros.</p>':'<p class="empty">Todavía no hay cuentas de acceso.</p>'}</div>
     <p class="sub">Los deportistas ven su ficha. Los acudientes consultan solo los deportistas vinculados. Los coaches pueden revisar asistencia y evaluaciones.</p>`;
 },
 alumno(id){
   const a=S.al.find(x=>x.id==id);if(!a)return'<p class="empty">No encontré a ese deportista. <a href="#alumnos">Volver a deportistas</a></p>';
+  const pendientes=datosPendientesAlumno(a);
   const e=est(a),pe=puedeEditar(),puedeAsignar=['administrador','colaborador'].includes(S.me.rol),puedeEliminar=['administrador','colaborador'].includes(S.me.rol),f=g(a,'fecha_nacimiento'),edad=f?Math.floor((Date.now()-new Date(f))/315576e5)+' años · ':'';
   const membresias=S.su.filter(s=>s.alumno_id==a.id).sort((x,y)=>String(y.fecha_fin).localeCompare(String(x.fecha_fin)));
   const asi=S.as.filter(x=>x.alumno_id==a.id).sort((p,q)=>String(q.fecha).localeCompare(String(p.fecha))),ev=evs(a.id),medidas=medidasPorAlumno(a.id);
   return`<a href="#alumnos" style="color:var(--b);font-weight:600;text-decoration:none">Volver a deportistas</a>
-  <div class="top" style="margin-top:10px"><div><h1>${nom(a)}</h1><p class="sub">${g(a,'categoria')} · ${edad}Doc. ${g(a,'documento')}${act(a)?'':' · Inactivo'}</p></div><div>${S.me.rol==='administrador'?`<button class="btn" onclick="cobrar(${a.id})">Cobrar</button>`:''}${puedeAsignar?` <button class="btn" onclick="asignarPlan(${a.id})">Asignar plan</button>`:''}${pe?` <button class="btn sec" onclick="gestionarDocumentosAlumno(${a.id})">Documentación</button> <button class="btn sec" onclick="editarAlumno(${a.id})">Editar datos</button> <button class="btn sec" onclick="estadoAlumno(${a.id},${!act(a)})">${act(a)?'Desactivar':'Activar'}</button>`:''}${puedeEliminar?` <button class="btn danger" onclick="eliminarDeportista(${a.id})">${icon('trash',15)} Eliminar deportista</button>`:''}</div></div>
+  <div class="top" style="margin-top:10px"><div><h1>${nom(a)}</h1><p class="sub">${g(a,'categoria')} · ${edad}Doc. ${g(a,'documento')||'Pendiente'}${act(a)?'':' · Inactivo'}</p>${pendientes.length?`<p class="p w" role="status">⚠ Datos pendientes: ${esc(pendientes.join(', '))}</p>`:''}</div><div>${S.me.rol==='administrador'?`<button class="btn" onclick="cobrar(${a.id})">Cobrar</button>`:''}${puedeAsignar?` <button class="btn" onclick="asignarPlan(${a.id})">Asignar plan</button>`:''}${pe?` <button class="btn sec" onclick="gestionarDocumentosAlumno(${a.id})">Documentación</button> <button class="btn sec" onclick="editarAlumno(${a.id})">Editar datos</button> <button class="btn sec" onclick="estadoAlumno(${a.id},${!act(a)})">${act(a)?'Desactivar':'Activar'}</button>`:''}${puedeEliminar?` <button class="btn danger" onclick="eliminarDeportista(${a.id})">${icon('trash',15)} Eliminar deportista</button>`:''}</div></div>
   <div class="g"><div class="k"><b>${pctAs(asi)}%</b><span>Asistencia</span></div><div class="k"><span class="p ${e[1]}">${e[0]}</span><br><span>${e[2]}</span></div>${ev.length?`<div class="k hi"><b>${prom(ev[ev.length-1]).toFixed(1)}</b><span>Rendimiento (de 100)</span></div>`:''}</div>
   ${puedeAsignar?`<div class="card"><h2>Planes asignados</h2>${membresias.length?membresias.map(m=>{const p=plan(m.plan_id);return`<div class="r"><div><b>${p?planTxt(p):'Plan'}</b><small>${g(m,'fecha_inicio')} al ${g(m,'fecha_fin')} · Corte: día ${g(m,'corte_dia')||'sin configurar'} · ${g(m,'estado_pago')}</small></div><div><span class="p ${m.estado==='Activa'?'ok':'e'}">${g(m,'estado')}</span> <b>${$$(m.saldo_pendiente)}</b> <button class="btn sec" onclick="editarCorteSuscripcion(${m.id})">Editar corte</button></div></div>`}).join(''):'<p class="empty">Aún no tiene un plan asignado.</p>'}</div>`:''}
   <div class="card"><div class="top" style="margin:0"><h2>Rendimiento</h2>${S.ev===null?'':`<button class="btn" onclick="nuevaEval(${a.id})">+ Nueva evaluación</button>`}</div>${rend(a.id)}</div>

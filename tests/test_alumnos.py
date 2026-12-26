@@ -23,6 +23,56 @@ def test_crear_alumno(client, auth_headers):
     assert "id" in data
 
 
+def test_crea_deportistas_con_documento_pendiente_y_permite_completarlo(
+    client, auth_headers
+):
+    respuesta = client.post(
+        "/alumnos/",
+        json={"documento": "", "nombre_completo": "Deportista sin documento"},
+        headers=auth_headers,
+    )
+
+    assert respuesta.status_code == 201
+    alumno = respuesta.json()
+    assert alumno["documento"] is None
+    assert alumno["categoria"] == "Sin categoría"
+
+    otro = client.post(
+        "/alumnos/",
+        json={"nombre_completo": "Otro deportista sin documento"},
+        headers=auth_headers,
+    )
+    assert otro.status_code == 201
+    assert otro.json()["documento"] is None
+
+    completar = client.put(
+        f"/alumnos/{alumno['id']}",
+        json={"documento": "98765432", "nombre_completo": "Deportista sin documento"},
+        headers=auth_headers,
+    )
+    assert completar.status_code == 200
+    assert completar.json()["documento"] == "98765432"
+
+    quitar = client.put(
+        f"/alumnos/{alumno['id']}",
+        json={"documento": "", "nombre_completo": "Deportista sin documento"},
+        headers=auth_headers,
+    )
+    assert quitar.status_code == 400
+    listado = client.get("/alumnos/", headers=auth_headers).json()
+    assert next(item for item in listado if item["id"] == alumno["id"])["documento"] == "98765432"
+
+
+def test_rechaza_nombre_de_deportista_vacio(client, auth_headers):
+    respuesta = client.post(
+        "/alumnos/",
+        json={"documento": "", "nombre_completo": "   "},
+        headers=auth_headers,
+    )
+
+    assert respuesta.status_code == 422
+
+
 def test_eliminar_alumno(client, auth_headers):
     create_response = client.post(
         "/alumnos/",
