@@ -305,6 +305,9 @@ function nuevaSesion(){
   const fechaInicio=valor.slice(0,10);
   const hora=valor.slice(11,16);
   const coaches=(S.usuarios||[]).filter(usuario=>usuario.rol==='entrenador'&&usuario.activo);
+  const campoCoach=S.me.rol==='entrenador'
+    ?`<p class="sub">Coach encargado: <b>${esc(S.me.username)}</b>. Las sesiones se asignarán a tu cuenta.</p>`
+    :`<label>Coach encargado<select name="coach_id"><option value="">Sin asignar</option>${coaches.map(coach=>`<option value="${coach.id}">${esc(coach.username)}</option>`).join('')}</select></label>`;
   const d=$('#d');
   d.innerHTML=`<form id="form-sesiones-masivas"><h3>Programar sesiones</h3>
     <fieldset><legend>Categorías</legend><div class="check-list">
@@ -317,7 +320,7 @@ function nuevaSesion(){
     <fieldset><legend>Días de la semana</legend><div class="check-list">
       ${[['0','Lunes'],['1','Martes'],['2','Miércoles'],['3','Jueves'],['4','Viernes'],['5','Sábado'],['6','Domingo']].map(([value,label])=>`<label class="check-option"><input type="checkbox" name="dias_semana" value="${value}"><span>${label}</span></label>`).join('')}
     </div></fieldset>
-    <label>Coach encargado<select name="coach_id"><option value="">Sin asignar</option>${coaches.map(coach=>`<option value="${coach.id}">${esc(coach.username)}</option>`).join('')}</select></label>
+    ${campoCoach}
     <label>Información adicional<input name="descripcion" maxlength="255"></label>
     <div class="f"><button class="btn sec" value="x" formnovalidate>Cancelar</button><button class="btn" value="ok">Crear sesiones</button></div>
   </form>`;
@@ -340,7 +343,9 @@ function nuevaSesion(){
         duracion_minutos:Number(data.get('duracion_minutos')),
         dias_semana:dias,
         descripcion:data.get('descripcion'),
-        coach_id:data.get('coach_id')?Number(data.get('coach_id')):null,
+        coach_id:S.me.rol==='entrenador'
+          ?S.me.id
+          :data.get('coach_id')?Number(data.get('coach_id')):null,
       });
       await load();
       d.close();
@@ -1816,8 +1821,17 @@ const contenidoVisibleKit=kit=>String(kit?.contenido||'').trim()
   :'<div class="kit-content"><b>Descripción por confirmar</b><p>Consulta con administración para conocer los detalles del producto.</p></div>';
 const numeroPago=()=>S.configuracion_pago?.numero_pago||'3143449998';
 const imagenProductoKit=kit=>`<div class="kit-image-frame">${kit?.tiene_imagen
-  ?`<span class="kit-image-placeholder">Cargando imagen…</span><img data-product-image-url="/kits/productos/${kit.id}/imagen" alt="${esc(g(kit,'nombre'))}" hidden>`
+  ?`<span class="kit-image-placeholder">Cargando imagen…</span><img data-product-image-url="/kits/productos/${kit.id}/imagen" alt="${esc(g(kit,'nombre'))}" hidden><button type="button" class="kit-image-zoom" onclick="ampliarImagenKit(this)" aria-label="Ampliar imagen de ${esc(g(kit,'nombre'))}">Ampliar imagen</button>`
   :'<span class="kit-image-placeholder">Sin imagen</span>'}</div>`;
+function ampliarImagenKit(boton){
+  const imagen=boton.closest('.kit-image-frame')?.querySelector('img');
+  const dialog=$('#kit-image-preview');
+  const vista=dialog?.querySelector('img');
+  if(!imagen||imagen.hidden||!imagen.src||!vista)return;
+  vista.src=imagen.src;
+  vista.alt=imagen.alt;
+  dialog.showModal();
+}
 function solicitarKit(alumnoId=null){
   const disponibles=(S.kits||[]).filter(kit=>kit.activo&&Number(kit.precio)>0);
   if(!disponibles.length)return alert('Los kits y accesorios todavía no están disponibles para compra.');
@@ -2335,9 +2349,17 @@ inicio(){
   const fecha=new Intl.DateTimeFormat('es-CO',{weekday:'long',day:'numeric',month:'long'}).format(new Date());
   if(S.me.rol==='entrenador'){
     const hoyAs=S.as.filter(a=>String(a.fecha)===hoy());
+    const ahora=new Date();
+    const sesionesProximas=S.sesiones.filter(sesion=>
+      Number(sesion.coach_id)===Number(S.me.id)&&new Date(sesion.fecha_hora)>=ahora
+    ).sort((a,b)=>new Date(a.fecha_hora)-new Date(b.fecha_hora));
+    const agendaSesiones=sesionesProximas.length
+      ?listaSesionesOrganizada(sesionesProximas.slice(0,5))
+      :'<p class="empty">No tienes sesiones programadas próximamente. Puedes crear la siguiente desde aquí.</p>';
     return`<div class="dashboard-layout dashboard-coach-layout"><section class="dashboard-hero"><div><p class="eyebrow">Hola, equipo FVC · ${fecha}</p><h1>Tu equipo</h1></div><div class="hero-icon">${icon('chart',30)}</div></section>
-    <div class="metrics-grid"><div class="metric-card"><span class="metric-icon">${icon('users')}</span><div><span>Deportistas</span><b>${S.al.filter(act).length}</b></div></div><div class="metric-card"><span class="metric-icon">${icon('check')}</span><div><span>Asistencias hoy</span><b>${hoyAs.length}</b></div></div></div>
+    <div class="metrics-grid"><div class="metric-card"><span class="metric-icon">${icon('users')}</span><div><span>Deportistas</span><b>${S.al.filter(act).length}</b></div></div><div class="metric-card"><span class="metric-icon">${icon('check')}</span><div><span>Asistencias hoy</span><b>${hoyAs.length}</b></div></div><div class="metric-card"><span class="metric-icon">${icon('calendar')}</span><div><span>Sesiones próximas</span><b>${sesionesProximas.length}</b></div></div></div>
     <div class="quick-actions"><a class="quick-action" href="#alumnos">${icon('users')}<span>Ver deportistas</span></a><a class="quick-action" href="#asistencia">${icon('check')}<span>Tomar asistencia</span></a><a class="quick-action" href="#horas">${icon('calendar')}<span>Registrar horas</span></a></div>
+    <section class="card coach-upcoming-sessions"><div class="section-heading"><div><p class="eyebrow">AGENDA</p><h2>Próximas sesiones <span class="dashboard-count">${sesionesProximas.length}</span></h2></div><button class="btn" onclick="nuevaSesion()">+ Programar sesiones</button></div>${agendaSesiones}${sesionesProximas.length>5?'<p class="sub"><a href="#sesiones">Ver todas las sesiones</a></p>':''}</section>
     ${rendBase()}</div>`;
   }
   const administrador=S.me.rol==='administrador';
@@ -2385,7 +2407,7 @@ alumnos(){
     <label>Estado<select onchange="cambiarFiltro('alumnos','estado',this.value)">${opcionesFiltro([['','Todos'],['activo','Activos'],['inactivo','Inactivos']],filtro.estado)}</select></label>
     <button class="btn sec clear-filter" onclick="limpiarFiltros('alumnos')">Limpiar filtros</button>
   </div>
-  <div class="card"><p class="sub">${lista.length} de ${S.al.length} deportistas</p>${lista.length?lista.map(a=>{const e=est(a),pendientes=datosPendientesAlumno(a);return`<div class="r athlete-row">${avatar(a)}<a href="#alumno/${a.id}" style="color:inherit;text-decoration:none"><b>${nom(a)}</b><small>${g(a,'categoria')} · ${g(a,'telefono_acudiente','telefono')||'sin teléfono'}${act(a)?'':' · Inactivo'}</small></a><div class="athlete-actions">${pendientes.length?`<span class="p w" title="${esc('Datos pendientes: '+pendientes.join(', '))}" aria-label="${esc('Datos pendientes: '+pendientes.join(', '))}">⚠ Incompleta</span>`:''}<span class="p ${e[1]}">${e[0]}</span>${puedeGestionar?`<button class="btn sec" aria-label="Eliminar deportista" title="Eliminar deportista" onclick="eliminarDeportista(${a.id})">${icon('trash',15)}<span>Eliminar</span></button>`:''}${administrador?`<button class="btn sec" onclick="cobrar(${a.id})">Cobrar</button>`:''}</div></div>`}).join(''):S.al.length?'<p class="empty">No hay deportistas que coincidan con los filtros.</p>':S.me.rol==='entrenador'?'<p class="empty">No hay deportistas visibles para tu cuenta. Pide a administración que te asigne las categorías correspondientes en “Horas coaches”.</p>':'<p class="empty">Aún no hay deportistas. Agrega el primero o impórtalos desde Excel.</p>'}</div>`;
+  <div class="card"><p class="sub">${lista.length} de ${S.al.length} deportistas</p>${lista.length?lista.map(a=>{const e=est(a),pendientes=datosPendientesAlumno(a);return`<div class="r athlete-row">${avatar(a)}<a href="#alumno/${a.id}" style="color:inherit;text-decoration:none"><b>${nom(a)}</b><small>${g(a,'categoria')} · ${g(a,'telefono_acudiente','telefono')||'sin teléfono'}${act(a)?'':' · Inactivo'}</small></a><div class="athlete-actions">${pendientes.length?`<span class="p w" title="${esc('Datos pendientes: '+pendientes.join(', '))}" aria-label="${esc('Datos pendientes: '+pendientes.join(', '))}">⚠ Incompleta</span>`:''}<span class="p ${e[1]}">${e[0]}</span>${puedeGestionar?`<button class="btn sec" aria-label="Eliminar deportista" title="Eliminar deportista" onclick="eliminarDeportista(${a.id})">${icon('trash',15)}<span>Eliminar</span></button>`:''}${administrador?`<button class="btn sec" onclick="cobrar(${a.id})">Cobrar</button>`:''}</div></div>`}).join(''):S.al.length?'<p class="empty">No hay deportistas que coincidan con los filtros.</p>':S.me.rol==='entrenador'?'<p class="empty">No hay deportistas activos para mostrar.</p>':'<p class="empty">Aún no hay deportistas. Agrega el primero o impórtalos desde Excel.</p>'}</div>`;
 },
 portal(deportistaId,seccion='rendimiento'){
   const acudiente=S.me.rol==='acudiente';
@@ -2613,7 +2635,7 @@ horas(){
     })
     .sort((a,b)=>String(a.fecha_hora).localeCompare(String(b.fecha_hora)));
   const registros=S.horas_trabajadas||[];
-  const panelHorarios=`<div class="card"><div class="section-heading"><div><h2>${administrador?'Asignación semanal de categorías':'Mis categorías asignadas'}</h2><p class="sub">Las categorías asignadas determinan qué deportistas puede consultar, evaluar y registrar asistencia cada coach.</p></div>${administrador?'<button class="btn" onclick="formularioHorarioCoach()">+ Asignar horario</button>':''}</div>${horarios.length?horarios.map(horario=>`<div class="r"><div><b>${administrador?`${g(horario,'coach')} · `:''}${g(horario,'categoria')}</b><small>${diasSemana[Number(horario.dia_semana)]||'Día sin configurar'} · ${g(horario,'hora_inicio').slice(0,5)}–${g(horario,'hora_fin').slice(0,5)}</small></div>${administrador?`<div><button class="btn sec" onclick="editarHorarioCoach(${horario.id})">Editar</button> <button class="btn sec" onclick="eliminarHorarioCoach(${horario.id})">Eliminar</button></div>`:''}</div>`).join(''):`<p class="empty">${administrador?'No hay categorías asignadas. Asigna los horarios de cada coach para habilitar su acceso a los deportistas correspondientes.':'Aún no tienes categorías asignadas. Contacta a administración para que configure tu acceso a los deportistas.'}</p>`}</div>`;
+  const panelHorarios=`<div class="card"><div class="section-heading"><div><h2>${administrador?'Asignación semanal de categorías':'Mis categorías asignadas'}</h2><p class="sub">Configura la disponibilidad semanal de cada coach para organizar horarios y sesiones.</p></div>${administrador?'<button class="btn" onclick="formularioHorarioCoach()">+ Asignar horario</button>':''}</div>${horarios.length?horarios.map(horario=>`<div class="r"><div><b>${administrador?`${g(horario,'coach')} · `:''}${g(horario,'categoria')}</b><small>${diasSemana[Number(horario.dia_semana)]||'Día sin configurar'} · ${g(horario,'hora_inicio').slice(0,5)}–${g(horario,'hora_fin').slice(0,5)}</small></div>${administrador?`<div><button class="btn sec" onclick="editarHorarioCoach(${horario.id})">Editar</button> <button class="btn sec" onclick="eliminarHorarioCoach(${horario.id})">Eliminar</button></div>`:''}</div>`).join(''):`<p class="empty">${administrador?'No hay disponibilidad semanal configurada. Asigna un horario para organizar la programación.':'Aún no tienes disponibilidad semanal configurada. Contacta a administración para organizarla.'}</p>`}</div>`;
   return`<div class="top"><div><h1>Control de horas de coaches</h1><p class="sub">Las horas programadas se calculan desde las sesiones vigentes; las trabajadas deben registrarse sobre esa misma sesión.</p></div><button class="btn" onclick="formularioHoraTrabajada()">+ Registrar horas trabajadas</button></div>
     ${panelHorarios}
     ${administrador?`<div class="card"><h2>Valor hora por coach</h2><p class="sub">Define o actualiza la tarifa que se usa para calcular el valor pagado en el rango del reporte.</p>${coachesActivos.length?coachesActivos.map(coach=>`<div class="r"><div><b>${g(coach,'username')}</b><small>Valor actual: ${$$(Number(coach.valor_hora||0))} por hora</small></div><button class="btn sec" onclick="editarValorHoraCoach(${coach.id})">Editar valor hora</button></div>`).join(''):'<p class="empty">No hay coaches activos.</p>'}</div>`:''}
@@ -2895,6 +2917,13 @@ addEventListener('hashchange',()=>{
     void actualizarSolicitudesPago();
   }
 });
+$('#kit-image-preview')?.addEventListener('close',()=>{
+  const imagen=$('#kit-image-preview img');
+  if(imagen){
+    imagen.removeAttribute('src');
+    imagen.alt='';
+  }
+});
 Object.assign(window,{
   cobrar,
   editarAlumno,
@@ -2907,6 +2936,7 @@ Object.assign(window,{
   eliminarDeportista,
   guardarAsistencia,
   nuevaEval,
+  nuevaMedida,
   nuevoAlumno,
   asignarPlan,
   eliminarAsignacionPlan,
@@ -2957,6 +2987,7 @@ Object.assign(window,{
   gestionarRestriccionesAcceso,
   seleccionarDeportista,
   solicitarKit,
+  ampliarImagenKit,
   nuevoProductoKit,
   editarProductoKit,
   editarPrecioKit,

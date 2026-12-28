@@ -14,7 +14,7 @@ try {
   console.warn('No se pudo leer la preferencia de tema.', error);
 }
 </script>
-<link rel="stylesheet" href="/static/css/app.css?v=20261228-7">
+<link rel="stylesheet" href="/static/css/app.css?v=20261228-8">
 </head>
 <body>
 <div id="loading-progress" class="top-progress" role="progressbar" aria-label="Cargando"></div>
@@ -43,7 +43,11 @@ try {
 <main id="v"></main>
 <nav class="bn" id="bn"></nav>
 <dialog id="d"></dialog>
+<dialog id="kit-image-preview" class="kit-image-preview" aria-label="Imagen ampliada del producto">
+  <form method="dialog"><button class="btn sec" type="submit">Cerrar imagen</button></form>
+  <img alt="">
+</dialog>
 <script src="/static/js/pwa.js" defer></script>
-<script type="module" src="/static/js/app.js?v=20261228-13"></script>
+<script type="module" src="/static/js/app.js?v=20261228-15"></script>
 </body>
 </html>
