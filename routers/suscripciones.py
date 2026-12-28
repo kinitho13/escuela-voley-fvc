@@ -291,6 +291,36 @@ def actualizar_suscripcion(
     return respuestas_suscripciones(db, [suscripcion_db])[0]
 
 
+@router.delete("/{suscripcion_id}", status_code=204)
+def eliminar_suscripcion(suscripcion_id: int, db: Session = Depends(get_db)):
+    suscripcion = db.get(models.SuscripcionModel, suscripcion_id)
+    if not suscripcion:
+        raise HTTPException(status_code=404, detail="La asignación de plan no existe.")
+
+    tiene_movimientos = any((
+        db.query(models.PagoModel.id).filter(
+            models.PagoModel.suscripcion_id == suscripcion_id
+        ).first(),
+        db.query(models.SolicitudPagoModel.id).filter(
+            models.SolicitudPagoModel.suscripcion_id == suscripcion_id
+        ).first(),
+        db.query(models.TransaccionWompiModel.id).filter(
+            models.TransaccionWompiModel.suscripcion_id == suscripcion_id
+        ).first(),
+    ))
+    if tiene_movimientos:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "No se puede quitar esta asignación porque tiene pagos o solicitudes "
+                "asociados. Conserva el historial financiero y corrige el plan asignado."
+            ),
+        )
+
+    db.delete(suscripcion)
+    db.commit()
+
+
 @router.post("/{suscripcion_id}/renovar", response_model=SuscripcionResponse)
 def renovar_suscripcion(suscripcion_id: int, db: Session = Depends(get_db)):
     suscripcion = db.query(models.SuscripcionModel).filter(

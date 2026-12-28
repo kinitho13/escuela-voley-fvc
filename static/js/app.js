@@ -193,16 +193,27 @@ const mes=p=>String(g(p,'fecha_pago')).slice(0,7);
 const monto=p=>+g(p,'monto')||0;
 const ultSu=id=>S.su.filter(s=>s.alumno_id==id).sort((a,b)=>String(a.fecha_fin).localeCompare(String(b.fecha_fin))).pop();
 const dias=f=>Math.round((new Date(f+'T12:00')-new Date(hoy()+'T12:00'))/864e5);
-function est(a){
-  const s=ultSu(a.id);if(!s)return['Sin membresía','e','Aún no tiene membresía'];
+function estadoSuscripcion(s){
   const f=String(s.fecha_fin),d=dias(f),sp=+s.saldo_pendiente||0;
   if(s.estado_pago=='Cortesía')return['Cortesía','ok','Membresía de cortesía'];
   if(d<0)return['Vencida','e','Venció el '+f];
   if(sp>0)return[s.estado_pago=='Abono'?'Abono':'Pendiente','w','Debe '+$$(sp)+' · vence el '+f];
   return d<=5?['Por vencer','w','Vence el '+f]:['Al día','ok','Pagado hasta el '+f];
 }
+function est(a){
+  const membresias=S.su.filter(s=>s.alumno_id==a.id);
+  if(!membresias.length)return['Sin membresía','e','Aún no tiene membresía'];
+  const prioridad={Vencida:5,Pendiente:4,Abono:4,'Por vencer':3,'Al día':2,Cortesía:1};
+  return membresias.map(s=>estadoSuscripcion(s)).sort(
+    (x,y)=>(prioridad[y[0]]||0)-(prioridad[x[0]]||0),
+  )[0];
+}
+const porCobrar=()=>S.al.filter(act).flatMap(a=>{
+  const membresias=S.su.filter(s=>s.alumno_id==a.id);
+  if(!membresias.length)return[{a,s:null,e:est(a)}];
+  return membresias.map(s=>({a,s,e:estadoSuscripcion(s)})).filter(item=>item.e[1]!=='ok');
+});
 const wa=a=>'https://wa.me/'+String(g(a,'telefono_acudiente','telefono')).replace(/\D/g,'')+'?text='+encodeURIComponent('Hola, te escribimos de la escuela FVC: la mensualidad de '+nom(a)+' está pendiente. ¡Gracias!');
-const porCobrar=()=>S.al.filter(act).map(a=>({a,e:est(a)})).filter(x=>x.e[1]!='ok');
 const pctAs=l=>l.length?Math.round(100*l.filter(x=>x.presente!==false).length/l.length):0;
 const bar=(l,v,t)=>`<div style="margin:10px 0"><div class="r" style="border:0;padding:0"><span>${l}</span><b>${t}</b></div><div class="bar"><i style="width:${v}%"></i></div></div>`;
 
@@ -551,8 +562,6 @@ function fechaFinConCorte(fechaInicio,duracion,dia){
 function asignarPlan(alumnoId){
   const alumno=S.al.find(item=>item.id===alumnoId);
   if(!alumno)return;
-  const activa=S.su.find(item=>item.alumno_id===alumnoId&&item.estado==='Activa');
-  if(activa)return alert('Este deportista ya tiene un plan vigente. Registra el pago o espera a que venza antes de asignar otro.');
   const disponibles=S.pl.filter(item=>item.activo!==false);
   if(!disponibles.length)return alert('Primero crea un plan activo en la página Planes.');
   F('Asignar plan · '+nom(alumno),[
@@ -570,6 +579,22 @@ function asignarPlan(alumnoId){
       corte_dia:+valores.corte_dia,
     });
   });
+}
+async function eliminarAsignacionPlan(suscripcionId){
+  const suscripcion=S.su.find(item=>item.id===suscripcionId);
+  if(!suscripcion)return;
+  const alumno=S.al.find(item=>item.id===suscripcion.alumno_id);
+  const seleccionado=plan(suscripcion.plan_id);
+  const nombrePlan=seleccionado?g(seleccionado,'nombre'):'este plan';
+  if(!confirm(`¿Quitar ${nombrePlan} de ${alumno?nom(alumno):'este deportista'}? Solo se puede quitar si no tiene pagos o solicitudes asociados.`))return;
+  try{
+    w();
+    await api(RUTAS.su+suscripcionId,'DELETE');
+    await load();
+    render();
+  }catch(error){
+    alert('No se pudo quitar la asignación: '+error.message);
+  }
 }
 function editarCorteSuscripcion(suscripcionId){
   const suscripcion=S.su.find(item=>item.id===suscripcionId);
@@ -1064,9 +1089,10 @@ function elegirAlumno(){
   const l=S.al.filter(act);if(!l.length)return alert('Primero registra un deportista.');
   F('¿A quién le cobras?',[{n:'alumno',l:'Deportista',o:opts(l,nom)}],async v=>{setTimeout(()=>cobrar(+v.alumno),80)});
 }
-function cobrar(id){
-  const a=S.al.find(x=>x.id==id),s=ultSu(id);if(!a)return;
-  if(!s){
+function cobrar(id,suscripcionId=null){
+  const a=S.al.find(x=>x.id==id);if(!a)return;
+  const membresias=S.su.filter(item=>item.alumno_id==id);
+  if(!membresias.length){
     const planesActivos=S.pl.filter(item=>item.activo!==false);
     if(!planesActivos.length)return alert('Primero crea o activa un plan en la página Planes.');
     const d=F('Nueva membresía · '+nom(a),[{n:'plan',l:'Plan',o:opts(planesActivos,planTxt)},{n:'monto',l:'Monto cobrado',t:'number'},...metodo(),{n:'desde',l:'Membresía desde',t:'date',v:hoy()},{n:'corte_dia',l:'Fecha de corte mensual',o:[['1','Día 1 de cada mes'],['15','Día 15 de cada mes']]}],async v=>{
@@ -1076,6 +1102,24 @@ function cobrar(id){
     const pl=d.querySelector('[name=plan]'),upd=()=>d.querySelector('[name=monto]').value=precio(plan(pl.value));
     pl.onchange=upd;upd();return;
   }
+  const cobrables=membresias.filter(item=>
+    item.estado_pago!=='Cortesía'&&(item.estado==='Vencida'||Number(item.saldo_pendiente)>0),
+  );
+  let s=suscripcionId
+    ?membresias.find(item=>item.id==suscripcionId)
+    :cobrables.length===1?cobrables[0]:cobrables.length?null:ultSu(id);
+  if(!s&&cobrables.length>1){
+    F('¿Qué plan deseas cobrar?',[{
+      n:'suscripcion_id',
+      l:'Plan asignado',
+      o:opts(cobrables,item=>{
+        const seleccionado=plan(item.plan_id);
+        return`${seleccionado?g(seleccionado,'nombre'):'Plan'} · ${item.estado==='Vencida'?'venció '+item.fecha_fin:'saldo '+$$(item.saldo_pendiente)}`;
+      }),
+    }],valores=>setTimeout(()=>cobrar(id,+valores.suscripcion_id),80));
+    return;
+  }
+  if(!s)return alert('No encontré la asignación que deseas cobrar.');
   const venc=s.estado=='Vencida',sp=+s.saldo_pendiente||0,p=plan(s.plan_id);
   if(s.estado_pago=='Cortesía')return alert('Es una membresía de cortesía: no requiere pago.');
   if(!venc&&sp<=0)return alert('La membresía de '+nom(a)+' ya está pagada hasta el '+s.fecha_fin+'. Podrás cobrar cuando venza.');
@@ -2090,7 +2134,7 @@ inicio(){
   <div class="metrics-grid"><div class="metric-card featured"><span class="metric-icon">${icon('wallet')}</span><div><span>Ingresos del mes</span><b>${$$(ing)}</b><small>Mes actual</small></div></div><div class="metric-card"><span class="metric-icon">${icon('users')}</span><div><span>Deportistas activos</span><b>${activos}</b><small>En la escuela</small></div></div><div class="metric-card"><span class="metric-icon">${icon('tag')}</span><div><span>Por cobrar</span><b>${pc.length}</b><small>Requieren seguimiento</small></div></div><div class="metric-card"><span class="metric-icon">${icon('check')}</span><div><span>Asistencia</span><b>${pctAs(S.as)}%</b><small>Registros acumulados</small></div></div></div>
   <section class="quick-actions"><a class="quick-action" href="#alumnos" onclick="setTimeout(nuevoAlumno,50)">${icon('users')}<span>Nuevo deportista</span></a>${administrador?`<button class="quick-action" onclick="elegirAlumno()">${icon('wallet')}<span>Registrar pago</span></button>`:''}<a class="quick-action" href="#asistencia">${icon('check')}<span>Tomar asistencia</span></a></section>
   ${recordatorios.length?`<section class="card"><div class="section-heading"><div><p class="eyebrow">SEGUIMIENTO</p><h2>Recordatorios de pago · próximos 5 días</h2></div><a href="#pagos">Ver pagos</a></div>${recordatorios.slice(0,8).map(item=>{const restantes=dias(String(item.fecha_fin)),alumno=S.al.find(a=>a.id===item.alumno_id);return`<div class="r"><div><b>${alumno?nom(alumno):'Deportista'}</b><small>${g(item,'plan')} · ${restantes===0?'Vence hoy':`Vence en ${restantes} días`} · ${fechaCorta(item.fecha_fin)}</small></div><b>${$$(item.saldo_pendiente)}</b></div>`}).join('')}</section>`:''}
-  <div class="dashboard-columns"><section class="card"><div class="section-heading"><div><p class="eyebrow">SEGUIMIENTO</p><h2>Por cobrar</h2></div><a href="#pagos">Ver pagos</a></div>${pc.length?pc.slice(0,5).map(x=>`<div class="r"><div><b>${nom(x.a)}</b><small>${g(x.a,'categoria')} · ${x.e[2]}</small></div><span class="p ${x.e[1]}">${x.e[0]}</span></div>`).join(''):'<p class="empty">Todos los deportistas están al día.</p>'}</section><section class="card"><div class="section-heading"><div><p class="eyebrow">COMPOSICIÓN</p><h2>Deportistas por categoría</h2></div></div>${cats().map(c=>{const n=S.al.filter(a=>act(a)&&g(a,'categoria')==c).length,t=activos||1;return bar(c,100*n/t,n)}).join('')||'<p class="empty">Aún no hay categorías registradas.</p>'}</section></div>
+  <div class="dashboard-columns"><section class="card"><div class="section-heading"><div><p class="eyebrow">SEGUIMIENTO</p><h2>Por cobrar</h2></div><a href="#pagos">Ver pagos</a></div>${pc.length?pc.slice(0,5).map(x=>`<div class="r"><div><b>${nom(x.a)}</b><small>${x.s?g(plan(x.s.plan_id),'nombre')+' · ':''}${g(x.a,'categoria')} · ${x.e[2]}</small></div><span class="p ${x.e[1]}">${x.e[0]}</span></div>`).join(''):'<p class="empty">Todos los deportistas están al día.</p>'}</section><section class="card"><div class="section-heading"><div><p class="eyebrow">COMPOSICIÓN</p><h2>Deportistas por categoría</h2></div></div>${cats().map(c=>{const n=S.al.filter(a=>act(a)&&g(a,'categoria')==c).length,t=activos||1;return bar(c,100*n/t,n)}).join('')||'<p class="empty">Aún no hay categorías registradas.</p>'}</section></div>
   ${rendBase()}`;
 },
 alumnos(){
@@ -2234,7 +2278,7 @@ alumno(id){
   return`<a href="#alumnos" style="color:var(--b);font-weight:600;text-decoration:none">Volver a deportistas</a>
   <div class="top" style="margin-top:10px"><div><h1>${nom(a)}</h1><p class="sub">${g(a,'categoria')} · ${edad}Doc. ${g(a,'documento')||'Pendiente'}${act(a)?'':' · Inactivo'}</p>${pendientes.length?`<p class="p w" role="status">⚠ Datos pendientes: ${esc(pendientes.join(', '))}</p>`:''}</div><div>${S.me.rol==='administrador'?`<button class="btn" onclick="cobrar(${a.id})">Cobrar</button>`:''}${puedeAsignar?` <button class="btn" onclick="asignarPlan(${a.id})">Asignar plan</button>`:''}${pe?` <button class="btn sec" onclick="gestionarDocumentosAlumno(${a.id})">Documentación</button> <button class="btn sec" onclick="editarAlumno(${a.id})">Editar datos</button> <button class="btn sec" onclick="estadoAlumno(${a.id},${!act(a)})">${act(a)?'Desactivar':'Activar'}</button>`:''}${puedeEliminar?` <button class="btn danger" onclick="eliminarDeportista(${a.id})">${icon('trash',15)} Eliminar deportista</button>`:''}</div></div>
   <div class="g"><div class="k"><b>${pctAs(asi)}%</b><span>Asistencia</span></div><div class="k"><span class="p ${e[1]}">${e[0]}</span><br><span>${e[2]}</span></div>${ev.length?`<div class="k hi"><b>${prom(ev[ev.length-1]).toFixed(1)}</b><span>Rendimiento (de 100)</span></div>`:''}</div>
-  ${puedeAsignar?`<div class="card"><h2>Planes asignados</h2>${membresias.length?membresias.map(m=>{const p=plan(m.plan_id);return`<div class="r"><div><b>${p?planTxt(p):'Plan'}</b><small>${g(m,'fecha_inicio')} al ${g(m,'fecha_fin')} · Corte: día ${g(m,'corte_dia')||'sin configurar'} · ${g(m,'estado_pago')}</small></div><div><span class="p ${m.estado==='Activa'?'ok':'e'}">${g(m,'estado')}</span> <b>${$$(m.saldo_pendiente)}</b> <button class="btn sec" onclick="editarCorteSuscripcion(${m.id})">Editar corte</button></div></div>`}).join(''):'<p class="empty">Aún no tiene un plan asignado.</p>'}</div>`:''}
+  ${puedeAsignar?`<div class="card"><h2>Planes asignados</h2>${membresias.length?membresias.map(m=>{const p=plan(m.plan_id);return`<div class="r"><div><b>${p?planTxt(p):'Plan'}</b><small>${g(m,'fecha_inicio')} al ${g(m,'fecha_fin')} · Corte: día ${g(m,'corte_dia')||'sin configurar'} · ${g(m,'estado_pago')}</small></div><div><span class="p ${m.estado==='Activa'?'ok':'e'}">${g(m,'estado')}</span> <b>${$$(m.saldo_pendiente)}</b> <button class="btn sec" onclick="editarCorteSuscripcion(${m.id})">Editar corte</button>${S.me.rol==='administrador'?` <button class="btn sec" onclick="cobrar(${a.id},${m.id})">Cobrar</button>`:''} <button class="btn sec" onclick="eliminarAsignacionPlan(${m.id})">Quitar</button></div></div>`}).join(''):'<p class="empty">Aún no tiene un plan asignado.</p>'}</div>`:''}
   <div class="card"><div class="top" style="margin:0"><h2>Rendimiento</h2>${S.ev===null?'':`<button class="btn" onclick="nuevaEval(${a.id})">+ Nueva evaluación</button>`}</div>${rend(a.id)}</div>
   <div class="card"><div class="top" style="margin:0"><h2>Medidas antropométricas</h2><button class="btn sec" onclick="nuevaMedida(${a.id})">+ Nueva medición</button></div>${medidas.length?medidas.map((medida,indice)=>{
     const anterior=medidas[indice-1];
@@ -2274,14 +2318,24 @@ asistencia(){
   ${alumnos.length?'<button class="btn" onclick="guardarAsistencia()">Guardar asistencia</button>':''}`;
 },
 planes(){
-  const administrador=S.me.rol==='administrador';
+  const administrador=S.me.rol==='administrador',gestionarAsignaciones=['administrador','colaborador'].includes(S.me.rol);
   return`<div class="top"><div><h1>Planes</h1><p class="sub">Mensualidades que ofrece la escuela</p></div>${administrador?'<button class="btn" onclick="nuevoPlan()">+ Nuevo plan</button>':''}</div>
-  <div class="card">${S.pl.length?S.pl.map(p=>`<div class="r"><div><b>${g(p,'nombre')}</b> <span class="p ${p.activo===false?'e':'ok'}">${p.activo===false?'Inactivo':'Activo'}</span><small>${g(p,'duracion_dias')||30} días${g(p,'descripcion')?' · '+g(p,'descripcion'):''}</small></div><div><b>${$$(g(p,'precio'))}</b>${administrador?` <button class="btn sec" onclick="editarPlan(${p.id})">Editar</button> <button class="btn sec" onclick="clonarPlan(${p.id})">Clonar</button> <button class="btn sec" onclick="cambiarEstadoPlan(${p.id},${p.activo===false})">${p.activo===false?'Activar':'Desactivar'}</button> <button class="btn sec" onclick="eliminarPlan(${p.id})">Eliminar</button>`:''}</div></div>`).join(''):'<p class="empty">Crea tu primer plan, por ejemplo “Mensual 2 días”.</p>'}</div>`;
+  <div class="card">${S.pl.length?S.pl.map(p=>{
+    const asignaciones=S.su.filter(item=>item.plan_id==p.id);
+    return`<section class="plan-card"><div class="r"><div><b>${g(p,'nombre')}</b> <span class="p ${p.activo===false?'e':'ok'}">${p.activo===false?'Inactivo':'Activo'}</span><small>${g(p,'duracion_dias')||30} días${g(p,'descripcion')?' · '+g(p,'descripcion'):''}</small></div><div><b>${$$(g(p,'precio'))}</b>${administrador?` <button class="btn sec" onclick="editarPlan(${p.id})">Editar</button> <button class="btn sec" onclick="clonarPlan(${p.id})">Clonar</button> <button class="btn sec" onclick="cambiarEstadoPlan(${p.id},${p.activo===false})">${p.activo===false?'Activar':'Desactivar'}</button> <button class="btn sec" onclick="eliminarPlan(${p.id})">Eliminar</button>`:''}</div></div>
+      ${gestionarAsignaciones?`<details class="plan-assignments"><summary>Deportistas asignados (${asignaciones.length})</summary>${asignaciones.length?asignaciones.map(s=>{
+        const alumno=S.al.find(item=>item.id==s.alumno_id);
+        return`<div class="r"><div><b>${alumno?nom(alumno):'Deportista no disponible'}</b><small>${s.fecha_inicio} al ${s.fecha_fin} · ${g(s,'estado')} · ${g(s,'estado_pago')}</small></div><button class="btn sec" onclick="eliminarAsignacionPlan(${s.id})">Quitar</button></div>`;
+      }).join(''):'<p class="empty">Este plan aún no tiene deportistas asignados.</p>'}</details>`:''}
+    </section>`;
+  }).join(''):'<p class="empty">Crea tu primer plan, por ejemplo “Mensual 2 días”.</p>'}</div>`;
 },
 pagos(){
   const administrador=S.me.rol==='administrador';
   const filtro=filtros.pagos;
-  const pc=porCobrar().filter(({a})=>coincide(filtro.texto,nom(a),a.documento));
+  const pc=porCobrar().filter(({a,s})=>coincide(
+    filtro.texto,nom(a),a.documento,s?g(plan(s.plan_id),'nombre'):'',
+  ));
   const pagosFiltrados=[...S.pa].sort((a,b)=>b.id-a.id).filter(p=>{
     const alumno=S.al.find(x=>x.id==alDe(p));
     return coincide(filtro.texto,alumno&&nom(alumno),alumno?.documento,p.metodo_pago,p.referencia,p.monto)
@@ -2304,7 +2358,7 @@ pagos(){
   </div>
   <p class="filter-help">La búsqueda también revisa cobros pendientes y solicitudes de pago; método y fechas filtran pagos registrados.</p>
   ${administrador?panelSolicitudesPago(solicitudes):''}
-  <div class="card"><h2>Por cobrar (${pc.length})</h2>${pc.length?pc.map(x=>`<div class="r"><div>${nom(x.a)}<small>${x.e[2]}</small></div><div><span class="p ${x.e[1]}">${x.e[0]}</span>${administrador?` <button class="btn" onclick="cobrar(${x.a.id})">Cobrar</button>`:''} <a class="btn sec" target="_blank" rel="noopener" href="${wa(x.a)}">WhatsApp</a></div></div>`).join(''):'<p class="empty">Nadie tiene pagos pendientes.</p>'}</div>
+  <div class="card"><h2>Por cobrar (${pc.length})</h2>${pc.length?pc.map(x=>`<div class="r"><div>${nom(x.a)}<small>${x.s?g(plan(x.s.plan_id),'nombre')+' · ':''}${x.e[2]}</small></div><div><span class="p ${x.e[1]}">${x.e[0]}</span>${administrador?` <button class="btn" onclick="cobrar(${x.a.id},${x.s?x.s.id:'null'})">Cobrar</button>`:''} <a class="btn sec" target="_blank" rel="noopener" href="${wa(x.a)}">WhatsApp</a></div></div>`).join(''):'<p class="empty">Nadie tiene pagos pendientes.</p>'}</div>
   <div class="card"><h2>${hayFiltroPagos?'Pagos encontrados':'Últimos pagos'} (${rec.length})</h2>${rec.length?rec.map(p=>{const a=S.al.find(x=>x.id==alDe(p));return`<div class="r"><div>${a?nom(a):'Deportista'}<small>${g(p,'metodo_pago')} · ${g(p,'fecha_pago')}</small></div><div><b>${$$(monto(p))}</b> <button class="btn sec" onclick="recibo(${p.id})">Recibo</button></div></div>`}).join(''):S.pa.length?'<p class="empty">No hay pagos que coincidan con los filtros.</p>':'<p class="empty">Todavía no hay pagos registrados.</p>'}</div>`;
 },
 'configuracion-pago'(){
@@ -2540,6 +2594,7 @@ Object.assign(window,{
   nuevaEval,
   nuevoAlumno,
   asignarPlan,
+  eliminarAsignacionPlan,
   nuevoAcceso,
   nuevoPlan,
   recibo,

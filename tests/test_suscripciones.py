@@ -4,6 +4,110 @@ import models
 from routers import auth as auth_router
 
 
+def test_deportista_puede_tener_varios_planes_y_quitar_una_asignacion(
+    client, auth_headers
+):
+    alumno = client.post(
+        "/alumnos/",
+        json={
+            "documento": "44445561",
+            "nombre_completo": "Alumno con varios planes",
+            "categoria": "Juvenil",
+        },
+        headers=auth_headers,
+    ).json()
+    planes = [
+        client.post(
+            "/planes/",
+            json={"nombre": f"Plan múltiple {indice}", "precio": 50000, "duracion_dias": 30},
+            headers=auth_headers,
+        ).json()
+        for indice in (1, 2)
+    ]
+    asignaciones = [
+        client.post(
+            "/suscripciones/",
+            json={
+                "alumno_id": alumno["id"],
+                "plan_id": plan["id"],
+                "fecha_inicio": date.today().isoformat(),
+                "fecha_fin": (date.today() + timedelta(days=30)).isoformat(),
+            },
+            headers=auth_headers,
+        )
+        for plan in planes
+    ]
+
+    assert all(asignacion.status_code == 201 for asignacion in asignaciones)
+    assert len([
+        suscripcion
+        for suscripcion in client.get("/suscripciones/", headers=auth_headers).json()
+        if suscripcion["alumno_id"] == alumno["id"]
+    ]) == 2
+
+    eliminada = client.delete(
+        f"/suscripciones/{asignaciones[0].json()['id']}",
+        headers=auth_headers,
+    )
+
+    assert eliminada.status_code == 204
+    restantes = [
+        suscripcion
+        for suscripcion in client.get("/suscripciones/", headers=auth_headers).json()
+        if suscripcion["alumno_id"] == alumno["id"]
+    ]
+    assert [suscripcion["id"] for suscripcion in restantes] == [
+        asignaciones[1].json()["id"]
+    ]
+
+
+def test_no_se_puede_quitar_asignacion_con_pagos_registrados(client, auth_headers):
+    alumno = client.post(
+        "/alumnos/",
+        json={
+            "documento": "44445562",
+            "nombre_completo": "Alumno con pago",
+            "categoria": "Juvenil",
+        },
+        headers=auth_headers,
+    ).json()
+    plan = client.post(
+        "/planes/",
+        json={"nombre": "Plan con historial", "precio": 50000, "duracion_dias": 30},
+        headers=auth_headers,
+    ).json()
+    suscripcion = client.post(
+        "/suscripciones/",
+        json={
+            "alumno_id": alumno["id"],
+            "plan_id": plan["id"],
+            "fecha_inicio": date.today().isoformat(),
+            "fecha_fin": (date.today() + timedelta(days=30)).isoformat(),
+        },
+        headers=auth_headers,
+    ).json()
+    pago = client.post(
+        "/pagos/",
+        json={
+            "suscripcion_id": suscripcion["id"],
+            "monto": 50000,
+            "fecha_pago": date.today().isoformat(),
+            "metodo_pago": "NEQUI",
+        },
+        headers=auth_headers,
+    )
+    assert pago.status_code == 201
+
+    eliminada = client.delete(
+        f"/suscripciones/{suscripcion['id']}",
+        headers=auth_headers,
+    )
+
+    assert eliminada.status_code == 409
+    assert client.get("/suscripciones/", headers=auth_headers).json()[0]["id"] == suscripcion["id"]
+    assert client.get("/pagos/", headers=auth_headers).json()[0]["suscripcion_id"] == suscripcion["id"]
+
+
 def test_estado_de_vigencia_y_edicion_de_membresia(client, auth_headers):
     alumno = client.post(
         "/alumnos/",
