@@ -156,6 +156,33 @@ def test_coach_solo_ve_deportistas_y_mediciones_de_sus_categorias(
     assert asistencia_fuera_de_alcance.status_code == 404
 
 
+def test_diagnostico_brevo_restringido_a_administradores(
+    client, auth_headers, monkeypatch
+):
+    monkeypatch.setenv("BREVO_API_KEY", "")
+    assert client.get("/diagnostico/brevo").status_code == 401
+    assert client.get("/diagnostico/brevo", headers=auth_headers).status_code == 200
+
+    coach = client.post(
+        "/usuarios/",
+        json={
+            "username": "coach-diagnostico",
+            "email": "coach-diagnostico@example.com",
+            "password": "coach-password",
+            "rol": "entrenador",
+        },
+        headers=auth_headers,
+    )
+    assert coach.status_code == 201
+    login = client.post(
+        "/token",
+        data={"username": "coach-diagnostico", "password": "coach-password"},
+    )
+    assert login.status_code == 200
+    coach_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    assert client.get("/diagnostico/brevo", headers=coach_headers).status_code == 403
+
+
 def test_migracion_token_version_preserva_usuarios_existentes():
     db_engine = create_engine("sqlite://")
     try:

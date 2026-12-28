@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 
 from routers import auth as auth_router
 from routers import alumnos as alumnos_router
@@ -226,6 +226,18 @@ def test_alumno_acudiente_y_coach_tienen_accesos_separados(client, auth_headers)
     assert acceso_alumno.json()["alumno_ids"] == [alumnos[0]["id"]]
     assert acceso_acudiente.json()["alumno_ids"] == [a["id"] for a in alumnos]
     assert "hashed_password" not in acceso_alumno.json()
+    horario_coach = client.post(
+        "/horas-coach/horarios",
+        json={
+            "coach_id": acceso_coach.json()["id"],
+            "dia_semana": 0,
+            "categoria": "Juvenil",
+            "hora_inicio": "16:00:00",
+            "hora_fin": "17:00:00",
+        },
+        headers=auth_headers,
+    )
+    assert horario_coach.status_code == 201
 
     for alumno in alumnos:
         assert client.post(

@@ -220,12 +220,14 @@ def test_coach_solo_puede_modificar_sus_sesiones(client, db_session, auth_header
     otro_coach_headers = _headers_usuario(db_session, "coach-other", "entrenador")
     owner = db_session.query(models.UsuarioModel).filter_by(username="coach-owner").one()
     otro_coach = db_session.query(models.UsuarioModel).filter_by(username="coach-other").one()
+    owner_id = owner.id
+    otro_coach_id = otro_coach.id
     sesion = client.post(
         "/sesiones/",
         json={
             "categoria": "Sub-13",
             "fecha_hora": "2030-06-02T09:00:00",
-            "coach_id": owner.id,
+            "coach_id": owner_id,
         },
         headers=auth_headers,
     )
@@ -237,7 +239,7 @@ def test_coach_solo_puede_modificar_sus_sesiones(client, db_session, auth_header
         json={
             "categoria": "Sub-13",
             "fecha_hora": "2030-06-02T10:00:00",
-            "coach_id": otro_coach.id,
+            "coach_id": otro_coach_id,
         },
         headers=otro_coach_headers,
     )
@@ -255,14 +257,14 @@ def test_coach_solo_puede_modificar_sus_sesiones(client, db_session, auth_header
         headers=coach_headers,
     )
     assert propia.status_code == 200
-    assert propia.json()["coach_id"] == owner.id
+    assert propia.json()["coach_id"] == owner_id
 
     asignar_sesion_ajena = client.post(
         "/sesiones/",
         json={
             "categoria": "Sub-13",
             "fecha_hora": "2030-06-02T11:00:00",
-            "coach_id": otro_coach.id,
+            "coach_id": otro_coach_id,
         },
         headers=coach_headers,
     )

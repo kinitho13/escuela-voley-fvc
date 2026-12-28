@@ -374,6 +374,23 @@ def test_solicitud_de_transferencia_solo_registra_pago_al_aprobar(
     assert historial.json()[0]["alumno_id"] == alumno["id"]
     assert historial.json()[0]["estado"] == "Aprobada"
 
+    ingreso = next(
+        item for item in client.get(
+            "/finanzas/movimientos", headers=auth_headers
+        ).json()
+        if item["pago_id"] == pagos[0]["id"]
+    )
+    eliminado = client.delete(
+        f"/finanzas/movimientos/{ingreso['id']}",
+        headers=auth_headers,
+    )
+    assert eliminado.status_code == 204
+    assert client.get("/pagos/", headers=auth_headers).json() == []
+    assert client.get("/pagos/solicitudes", headers=auth_headers).json()[0]["estado"] == "Pendiente"
+    assert client.get(
+        "/portal/mis-solicitudes-pago", headers=alumno_headers
+    ).json()[0]["estado"] == "Pendiente"
+
 
 def test_solicitud_no_vinculada_y_comprobante_invalido_no_se_aceptan(client, auth_headers):
     alumno, suscripcion = _crear_membresia(client, auth_headers, "55557772", "Alumno vinculado")

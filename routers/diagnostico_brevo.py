@@ -2,12 +2,12 @@ import os
 import requests
 
 from fastapi import APIRouter, Depends
-from routers.auth import get_current_user
+from routers.auth import exigir_rol
 
 router = APIRouter()
 
 @router.get("/diagnostico/brevo")
-def diagnostico_brevo(usuario=Depends(get_current_user)):
+def diagnostico_brevo(usuario=Depends(exigir_rol("administrador"))):
     clave = os.getenv("BREVO_API_KEY", "").strip()
 
     if not clave:

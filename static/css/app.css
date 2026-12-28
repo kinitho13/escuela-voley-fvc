@@ -77,6 +77,8 @@ h1{font-size:26px;font-weight:800;letter-spacing:-.5px;margin-bottom:4px}
 .r{flex-wrap:wrap;display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--l)}
 .r:last-child{border:0}
 .r small{display:block;color:var(--m)}
+.finance-movement-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.finance-movement-actions .btn{padding:6px 9px;font-size:12px}
 .p{padding:2px 9px;border-radius:99px;font-size:12px;font-weight:700;white-space:nowrap}
 .ok{background:#12805c22;color:var(--ok)}.w{background:#b7791f22;color:var(--w)}.e{background:#c0392b22;color:var(--e)}
 .btn{background:var(--b);color:#fff;border:0;border-radius:8px;padding:9px 14px;font:inherit;font-weight:700;cursor:pointer;text-decoration:none;display:inline-block}
@@ -370,9 +372,85 @@ button:disabled{opacity:.6;cursor:wait}
 .schedule-row>div:first-child>b{overflow-wrap:anywhere}
 .schedule-row small{grid-column:1/-1;color:var(--m);overflow-wrap:anywhere}
 .schedule-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;flex:none}
+.sessions-panel{padding:18px}
+.sessions-panel-heading,.sessions-calendar-toolbar,.session-agenda-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.sessions-panel-heading{margin-bottom:16px}
+.sessions-panel-heading h2,.session-agenda-heading h2{margin-top:3px;font-size:18px}
+.schedule-view-toggle{display:flex;gap:4px;padding:4px;border:1px solid var(--l);border-radius:10px;background:var(--bg)}
+.schedule-view-toggle button{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:7px 10px;border:0;border-radius:7px;background:transparent;color:var(--m);font:inherit;font-size:12px;font-weight:700;cursor:pointer}
+.schedule-view-toggle button[aria-pressed=true]{background:var(--ink);color:#fff;box-shadow:0 2px 6px #10253a20}
+.sessions-calendar-layout{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(280px,.8fr);align-items:start;gap:14px}
+.sessions-calendar-board,.session-agenda{min-width:0;padding:14px;border:1px solid var(--l);border-radius:12px;background:var(--c)}
+.sessions-calendar-toolbar{margin-bottom:12px}
+.sessions-calendar-toolbar h2{margin:2px 0;font-size:22px}
+.sessions-calendar-toolbar>div:first-child>span{color:var(--m);font-size:11px}
+.sessions-calendar-toolbar .calendar-nav{flex:none}
+.session-calendar-grid{overflow:hidden;border:1px solid var(--l);border-radius:10px}
+.session-calendar-weekdays,.session-calendar-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.session-calendar-weekdays{background:var(--bg);border-bottom:1px solid var(--l)}
+.session-calendar-weekdays>span{padding:8px 3px;color:var(--m);font-size:11px;font-weight:800;text-align:center}
+.session-calendar-day{display:flex;min-width:0;min-height:76px;flex-direction:column;gap:5px;padding:6px;border:0;border-right:1px solid var(--l);border-bottom:1px solid var(--l);border-radius:0;background:var(--c);color:var(--t);font:inherit;text-align:left;cursor:pointer;transition:background-color .15s ease,box-shadow .15s ease}
+.session-calendar-day:nth-child(7n){border-right:0}
+.session-calendar-day:nth-last-child(-n+7){border-bottom:0}
+.session-calendar-day:hover{background:color-mix(in srgb,var(--b) 7%,var(--c))}
+.session-calendar-day.is-outside{background:var(--bg);color:var(--m)}
+.session-calendar-day.is-selected{position:relative;z-index:1;background:color-mix(in srgb,var(--b) 10%,var(--c));box-shadow:inset 0 0 0 2px var(--b)}
+.session-calendar-day.is-today .session-calendar-day-heading>b{color:var(--b)}
+.session-calendar-day-heading{display:flex;align-items:center;justify-content:space-between;gap:4px}
+.session-calendar-day-heading>b{font-size:12px}
+.session-calendar-count{display:inline-grid;min-width:18px;height:18px;place-items:center;padding:0 4px;border-radius:999px;background:color-mix(in srgb,var(--b) 12%,var(--c));color:var(--b);font-size:9px;font-weight:800}
+.session-calendar-dots{display:flex;flex-wrap:wrap;gap:4px}
+.session-calendar-dots i,.session-agenda-title>i{width:8px;height:8px;flex:none;border-radius:50%;background:var(--session-color)}
+.sessions-calendar-legend{display:flex;align-items:center;gap:7px;margin-top:10px;color:var(--m);font-size:11px}
+.sessions-calendar-legend>i{width:8px;height:8px;border-radius:50%;background:var(--b)}
+.sessions-calendar-legend>span{margin-left:auto}
+.session-agenda{position:sticky;top:14px;max-height:650px;overflow:auto}
+.session-agenda-heading{margin-bottom:10px}
+.session-agenda-heading h2{font-size:15px}
+.session-agenda-item{display:grid;grid-template-columns:60px minmax(0,1fr);gap:9px;padding:12px 0;border-bottom:1px solid var(--l)}
+.session-agenda-item:last-child{border-bottom:0}
+.session-agenda-time{display:flex;align-items:flex-start;flex-direction:column;gap:3px;padding:7px;border-radius:8px;background:var(--bg);text-align:center}
+.session-agenda-time>b{font-size:12px}
+.session-agenda-time>span{color:var(--m);font-size:9px;white-space:nowrap}
+.session-agenda-details{min-width:0}
+.session-agenda-title{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.session-agenda-title>b{min-width:0;font-size:11px}
+.session-agenda-title .p{padding:2px 6px;font-size:9px}
+.session-agenda-details>p,.session-agenda-details>small{display:block;margin-top:4px;color:var(--m);font-size:10px;overflow-wrap:anywhere}
+.session-agenda-item .schedule-actions{grid-column:2;justify-content:flex-start}
+.session-agenda-item .schedule-actions .btn{padding:5px 8px;font-size:11px}
+.session-agenda-empty{padding:16px 4px;font-size:12px}
+.sessions-list{display:grid;gap:12px}
+.sessions-list-day{overflow:hidden;border:1px solid var(--l);border-radius:11px;background:var(--c)}
+.sessions-list-date{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;background:var(--bg)}
+.sessions-list-date h3{font-size:14px}
+.sessions-list-date .eyebrow{margin-bottom:2px}
+.sessions-list-day>.sessions-list-items{padding:0 14px}
+.sessions-list-day .session-agenda-item{grid-template-columns:70px minmax(0,1fr) auto;align-items:center}
+.sessions-list-day .session-agenda-item .schedule-actions{grid-column:auto}
 @media(max-width:480px){
   .schedule-row{align-items:flex-start;flex-direction:column}
   .schedule-actions{justify-content:flex-start;width:100%}
+  .sessions-panel{padding:11px}
+  .sessions-panel-heading{align-items:flex-start;flex-direction:column}
+  .sessions-calendar-layout{grid-template-columns:1fr;gap:10px}
+  .sessions-calendar-board,.session-agenda{padding:9px}
+  .sessions-calendar-toolbar h2{font-size:18px}
+  .sessions-calendar-toolbar .calendar-nav{gap:3px}
+  .sessions-calendar-toolbar .calendar-nav .btn{min-width:34px;padding:6px}
+  .session-calendar-day{min-height:58px;padding:4px}
+  .session-calendar-day-heading>b{font-size:10px}
+  .session-calendar-count{min-width:15px;height:15px;padding:0 3px;font-size:8px}
+  .session-calendar-dots{gap:3px}
+  .session-calendar-dots i{width:6px;height:6px}
+  .sessions-calendar-legend{align-items:flex-start;flex-wrap:wrap;font-size:10px}
+  .sessions-calendar-legend>span{width:100%;margin-left:15px}
+  .session-agenda{position:static;max-height:none}
+  .session-agenda-item{grid-template-columns:54px minmax(0,1fr);gap:7px}
+  .sessions-list-day .session-agenda-item{grid-template-columns:54px minmax(0,1fr)}
+  .sessions-list-day .session-agenda-item .schedule-actions{grid-column:2}
+  .sessions-list-date{padding:9px 10px}
+  .sessions-list-day>.sessions-list-items{padding:0 10px}
 }
 
 /* Visual system */
@@ -555,6 +633,7 @@ dialog h3{padding-bottom:10px;border-bottom:1px solid var(--l)}
 }
 .dashboard-debt-row,.dashboard-reminder-row{min-height:52px;padding:8px 0}
 .dashboard-debt-row>div,.dashboard-reminder-row>div{min-width:0}
+.dashboard-reminders-empty{margin:0;padding:7px 9px;border-radius:7px;background:var(--bg);color:var(--m);font-size:11px}
 .dashboard-debt-row small,.dashboard-reminder-row small{
   max-width:100%;
   overflow:hidden;

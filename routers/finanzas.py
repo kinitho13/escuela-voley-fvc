@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from typing import Literal, Optional
 
@@ -58,6 +58,7 @@ class MovimientoResponse(MovimientoCreate):
     id: int
     pago_id: Optional[int]
     solicitud_kit_id: Optional[int]
+    bloqueado: bool = False
 
 
 def registrar_ingreso_pago(db: Session, pago: models.PagoModel) -> None:
@@ -113,7 +114,23 @@ def listar_categorias():
 
 @router.get("/movimientos", response_model=list[MovimientoResponse])
 def listar_movimientos(db: Session = Depends(get_db)):
-    return _movimientos(db)
+    movimientos = _movimientos(db)
+    pago_ids = [item.pago_id for item in movimientos if item.pago_id is not None]
+    pagos_wompi = set()
+    if pago_ids:
+        pagos_wompi = {
+            pago_id
+            for (pago_id,) in db.query(models.TransaccionWompiModel.pago_id).filter(
+                models.TransaccionWompiModel.pago_id.in_(pago_ids)
+            ).all()
+        }
+    return [
+        {
+            **MovimientoResponse.model_validate(item).model_dump(),
+            "bloqueado": item.pago_id in pagos_wompi,
+        }
+        for item in movimientos
+    ]
 
 
 @router.post("/movimientos", response_model=MovimientoResponse, status_code=status.HTTP_201_CREATED)
@@ -132,13 +149,119 @@ def crear_movimiento(
     return movimiento
 
 
-@router.delete("/movimientos/{movimiento_id}", status_code=status.HTTP_204_NO_CONTENT)
-def eliminar_movimiento(movimiento_id: int, db: Session = Depends(get_db)):
-    movimiento = db.get(models.MovimientoFinancieroModel, movimiento_id)
+@router.put("/movimientos/{movimiento_id}", response_model=MovimientoResponse)
+def actualizar_movimiento(
+    movimiento_id: int,
+    datos: MovimientoCreate,
+    db: Session = Depends(get_db),
+):
+    movimiento = db.query(models.MovimientoFinancieroModel).filter(
+        models.MovimientoFinancieroModel.id == movimiento_id
+    ).with_for_update().first()
     if not movimiento:
         raise HTTPException(status_code=404, detail="El movimiento no existe.")
-    if movimiento.pago_id is not None or movimiento.solicitud_kit_id is not None:
-        raise HTTPException(status_code=409, detail="Los ingresos asociados a pagos no se pueden eliminar desde caja.")
+
+    pago = None
+    solicitud_kit = None
+    if movimiento.pago_id is not None:
+        pago = db.get(models.PagoModel, movimiento.pago_id)
+        if not pago:
+            raise HTTPException(status_code=409, detail="No se encontró el pago asociado.")
+        if db.query(models.TransaccionWompiModel.id).filter(
+            models.TransaccionWompiModel.pago_id == pago.id
+        ).first():
+            raise HTTPException(
+                status_code=409,
+                detail="Los pagos confirmados por Wompi no se pueden editar desde caja.",
+            )
+        if datos.tipo != "Ingreso":
+            raise HTTPException(status_code=409, detail="Un pago asociado debe permanecer como ingreso.")
+        if datos.monto != pago.monto:
+            suscripcion = db.get(models.SuscripcionModel, pago.suscripcion_id)
+            plan = db.get(models.PlanModel, suscripcion.plan_id) if suscripcion else None
+            if not suscripcion or not plan:
+                raise HTTPException(status_code=409, detail="No se encontró el plan o la membresía asociados al pago.")
+            from billing import calcular_saldo_suscripcion
+
+            saldo = calcular_saldo_suscripcion(db, suscripcion, plan)
+            saldo_disponible = max(
+                saldo["total_debido"] - (saldo["total_pagado"] - pago.monto),
+                Decimal("0"),
+            )
+            if datos.monto > saldo_disponible:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"El pago no puede superar el saldo de {saldo_disponible}.",
+                )
+            if (
+                (suscripcion.fecha_fin < date.today() or saldo["recargo_extemporaneo"] > 0)
+                and datos.monto != saldo_disponible
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"El pago extemporáneo debe ser exactamente de {saldo_disponible}, incluido el recargo de $10.000.",
+                )
+    elif movimiento.solicitud_kit_id is not None:
+        solicitud_kit = db.query(models.SolicitudKitModel).filter(
+            models.SolicitudKitModel.id == movimiento.solicitud_kit_id
+        ).with_for_update().first()
+        if not solicitud_kit:
+            raise HTTPException(status_code=409, detail="No se encontró la compra de kit asociada.")
+        if datos.tipo != "Ingreso":
+            raise HTTPException(status_code=409, detail="Una compra asociada debe permanecer como ingreso.")
+
+    for campo, valor in datos.model_dump().items():
+        setattr(movimiento, campo, valor)
+    if pago:
+        pago.monto = datos.monto
+        pago.fecha_pago = datos.fecha
+        pago.referencia = datos.referencia
+    if solicitud_kit:
+        solicitud_kit.monto = datos.monto
+        solicitud_kit.referencia = datos.referencia
+        hora_revision = solicitud_kit.revisado_en.timetz() if solicitud_kit.revisado_en else time.min
+        if hora_revision.tzinfo is None:
+            hora_revision = hora_revision.replace(tzinfo=timezone.utc)
+        solicitud_kit.revisado_en = datetime.combine(datos.fecha, hora_revision)
+    db.commit()
+    db.refresh(movimiento)
+    return movimiento
+
+
+@router.delete("/movimientos/{movimiento_id}", status_code=status.HTTP_204_NO_CONTENT)
+def eliminar_movimiento(movimiento_id: int, db: Session = Depends(get_db)):
+    movimiento = db.query(models.MovimientoFinancieroModel).filter(
+        models.MovimientoFinancieroModel.id == movimiento_id
+    ).with_for_update().first()
+    if not movimiento:
+        raise HTTPException(status_code=404, detail="El movimiento no existe.")
+
+    if movimiento.pago_id is not None:
+        pago = db.get(models.PagoModel, movimiento.pago_id)
+        if not pago:
+            raise HTTPException(status_code=409, detail="No se encontró el pago asociado.")
+        if db.query(models.TransaccionWompiModel.id).filter(
+            models.TransaccionWompiModel.pago_id == pago.id
+        ).first():
+            raise HTTPException(
+                status_code=409,
+                detail="Los pagos confirmados por Wompi no se pueden eliminar del historial de transacciones.",
+            )
+        solicitud_pago = db.query(models.SolicitudPagoModel).filter(
+            models.SolicitudPagoModel.pago_id == pago.id
+        ).with_for_update().first()
+        if solicitud_pago:
+            solicitud_pago.estado = "Pendiente"
+            solicitud_pago.pago_id = None
+            solicitud_pago.revisado_por = None
+            solicitud_pago.revisado_en = None
+            solicitud_pago.observacion_admin = None
+        db.delete(movimiento)
+        db.flush()
+        db.delete(pago)
+        db.commit()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
     db.delete(movimiento)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

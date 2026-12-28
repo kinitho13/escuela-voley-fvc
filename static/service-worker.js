@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fvc-shell-v24';
+const CACHE_NAME = 'fvc-shell-v33';
 const SHELL_ASSETS = [
   '/login',
   '/app',
@@ -7,10 +7,10 @@ const SHELL_ASSETS = [
   '/static/icons/fvc.svg',
   '/static/logo.png',
   '/static/css/public.css',
-  '/static/css/app.css?v=20261228-4',
+  '/static/css/app.css?v=20261228-7',
   '/static/js/pwa.js',
-  '/static/js/core.js?v=20261228-1',
-  '/static/js/app.js?v=20261228-5',
+  '/static/js/core.js?v=20261228-2',
+  '/static/js/app.js?v=20261228-13',
 ];
 const CACHEABLE_PATHS = new Set(SHELL_ASSETS.map(asset => new URL(asset, self.location.origin).pathname));
 

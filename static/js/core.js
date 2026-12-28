@@ -292,7 +292,7 @@ export async function load() {
     S.medidas = lista(await api('/evaluaciones/antropometricas'));
     S.sesiones = lista(await api('/sesiones/'));
     if (['administrador', 'entrenador'].includes(rol)) {
-      S.horarios_coach = [];
+      S.horarios_coach = lista(await api('/horas-coach/horarios'));
       S.horas_trabajadas = lista(await api('/horas-coach/trabajos' + rangoHoras));
       S.resumen_horas = await api('/horas-coach/resumen' + rangoHoras);
     } else {

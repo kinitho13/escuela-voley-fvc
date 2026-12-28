@@ -1,5 +1,5 @@
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from io import BytesIO
 
@@ -318,6 +318,46 @@ def test_compra_de_kit_y_movimientos_financieros_clasificados(
     assert resumen.json()["ingresos"] == 25000
     assert resumen.json()["gastos"] == 10000
     assert resumen.json()["resultado_neto"] == 15000
+    ingreso_kit = next(
+        item for item in client.get(
+            "/finanzas/movimientos", headers=auth_headers
+        ).json()
+        if item["solicitud_kit_id"] == solicitud.json()["id"]
+    )
+    actualizado_kit = client.put(
+        f"/finanzas/movimientos/{ingreso_kit['id']}",
+        json={
+            "tipo": "Ingreso",
+            "categoria": "Otros ingresos",
+            "concepto": "Venta de kit ajustada",
+            "monto": 30000,
+            "fecha": (date.today() + timedelta(days=1)).isoformat(),
+            "referencia": "KIT-001",
+        },
+        headers=auth_headers,
+    )
+    assert actualizado_kit.status_code == 200
+    assert actualizado_kit.json()["monto"] == "30000.00"
+    solicitud_ajustada = client.get(
+        "/kits/solicitudes?estado=Todas", headers=auth_headers
+    ).json()[0]
+    assert solicitud_ajustada["monto"] == "30000.00"
+    assert solicitud_ajustada["referencia"] == "KIT-001"
+
+    eliminado_kit = client.delete(
+        f"/finanzas/movimientos/{ingreso_kit['id']}",
+        headers=auth_headers,
+    )
+    assert eliminado_kit.status_code == 204
+    solicitud_conservada = client.get(
+        "/kits/solicitudes?estado=Todas", headers=auth_headers
+    ).json()[0]
+    assert solicitud_conservada["estado"] == "Aprobada"
+    assert solicitud_conservada["entregado"]
+    assert all(
+        item["solicitud_kit_id"] != solicitud.json()["id"]
+        for item in client.get("/finanzas/movimientos", headers=auth_headers).json()
+    )
 
 
 def test_catalogo_permite_administrar_producto_e_imagen(client, auth_headers):
@@ -443,3 +483,173 @@ def test_no_permite_eliminar_producto_con_solicitudes(client, auth_headers):
         headers=auth_headers,
     )
     assert eliminado.status_code == 409
+
+
+def test_movimientos_manuales_y_pagos_se_pueden_editar_y_eliminar(client, auth_headers):
+    creado = client.post(
+        "/finanzas/movimientos",
+        json={
+            "tipo": "Gasto",
+            "categoria": "Costos de ventas y operación",
+            "concepto": "Compra de balones",
+            "monto": 80000,
+            "fecha": date.today().isoformat(),
+        },
+        headers=auth_headers,
+    )
+    assert creado.status_code == 201
+
+    actualizado = client.put(
+        f"/finanzas/movimientos/{creado.json()['id']}",
+        json={
+            "tipo": "Ingreso",
+            "categoria": "Otros ingresos",
+            "concepto": "Venta de balones usados",
+            "monto": 25000,
+            "fecha": date.today().isoformat(),
+            "referencia": "REC-001",
+        },
+        headers=auth_headers,
+    )
+    assert actualizado.status_code == 200
+    assert actualizado.json()["tipo"] == "Ingreso"
+    assert actualizado.json()["categoria"] == "Otros ingresos"
+    assert actualizado.json()["concepto"] == "Venta de balones usados"
+    assert actualizado.json()["monto"] == "25000.00"
+
+    resumen = client.get("/finanzas/resumen", headers=auth_headers)
+    assert resumen.status_code == 200
+    assert resumen.json()["ingresos"] == 25000
+    assert resumen.json()["gastos"] == 0
+
+    eliminado = client.delete(
+        f"/finanzas/movimientos/{creado.json()['id']}",
+        headers=auth_headers,
+    )
+    assert eliminado.status_code == 204
+    assert client.get("/finanzas/movimientos", headers=auth_headers).json() == []
+
+    alumno = crear_alumno(client, auth_headers, "FIN-MANUAL-1", "Deportista Finanzas")
+    plan = crear_plan(client, auth_headers)
+    suscripcion = crear_suscripcion(client, auth_headers, alumno, plan)
+    pago = client.post(
+        "/pagos/",
+        json={
+            "suscripcion_id": suscripcion["id"],
+            "monto": 50000,
+            "fecha_pago": date.today().isoformat(),
+            "metodo_pago": "NEQUI",
+        },
+        headers=auth_headers,
+    )
+    assert pago.status_code == 201
+    ingreso_automatico = next(
+        item for item in client.get(
+            "/finanzas/movimientos", headers=auth_headers
+        ).json()
+        if item["pago_id"] == pago.json()["id"]
+    )
+    assert ingreso_automatico["bloqueado"] is False
+    actualizado_pago = client.put(
+        f"/finanzas/movimientos/{ingreso_automatico['id']}",
+        json={
+            "tipo": "Ingreso",
+            "categoria": "Otros ingresos",
+            "concepto": "Cambio",
+            "monto": 30000,
+            "fecha": date.today().isoformat(),
+            "referencia": "PAGO-AJUSTADO",
+        },
+        headers=auth_headers,
+    )
+    assert actualizado_pago.status_code == 200
+    pago_actualizado = next(
+        item for item in client.get("/pagos/", headers=auth_headers).json()
+        if item["id"] == pago.json()["id"]
+    )
+    assert pago_actualizado["monto"] == "30000.00"
+    assert pago_actualizado["referencia"] == "PAGO-AJUSTADO"
+    pago_supera_saldo = client.put(
+        f"/finanzas/movimientos/{ingreso_automatico['id']}",
+        json={
+            "tipo": "Ingreso",
+            "categoria": "Ingresos de actividades ordinarias",
+            "concepto": "Excede saldo",
+            "monto": 60000,
+            "fecha": date.today().isoformat(),
+        },
+        headers=auth_headers,
+    )
+    assert pago_supera_saldo.status_code == 400
+    assert client.put(
+        f"/finanzas/movimientos/{ingreso_automatico['id']}",
+        json={
+            "tipo": "Gasto",
+            "categoria": "Gastos de administración y ventas",
+            "concepto": "No puede cambiar tipo",
+            "monto": 10000,
+            "fecha": date.today().isoformat(),
+        },
+        headers=auth_headers,
+    ).status_code == 409
+
+    eliminado_pago = client.delete(
+        f"/finanzas/movimientos/{ingreso_automatico['id']}",
+        headers=auth_headers,
+    )
+    assert eliminado_pago.status_code == 204
+    assert client.get("/pagos/", headers=auth_headers).json() == []
+    assert client.get("/finanzas/movimientos", headers=auth_headers).json() == []
+
+
+def test_finanzas_protege_pagos_confirmados_por_wompi(client, auth_headers, db_session):
+    alumno = crear_alumno(client, auth_headers, "FIN-WOMPI-1", "Pago Wompi")
+    plan = crear_plan(client, auth_headers)
+    suscripcion = crear_suscripcion(client, auth_headers, alumno, plan)
+    pago = client.post(
+        "/pagos/",
+        json={
+            "suscripcion_id": suscripcion["id"],
+            "monto": 50000,
+            "fecha_pago": date.today().isoformat(),
+            "metodo_pago": "NEQUI",
+        },
+        headers=auth_headers,
+    ).json()
+    usuario = db_session.query(models.UsuarioModel).filter_by(
+        username="test-admin"
+    ).one()
+    db_session.add(models.TransaccionWompiModel(
+        usuario_id=usuario.id,
+        suscripcion_id=suscripcion["id"],
+        referencia="WOMPI-TEST-1",
+        monto=Decimal("50000.00"),
+        estado="APPROVED",
+        wompi_transaction_id="WOMPI-TEST-ID-1",
+        vence_en=datetime.now(timezone.utc) + timedelta(days=1),
+        pago_id=pago["id"],
+    ))
+    db_session.commit()
+
+    movimiento = next(
+        item for item in client.get(
+            "/finanzas/movimientos", headers=auth_headers
+        ).json()
+        if item["pago_id"] == pago["id"]
+    )
+    assert movimiento["bloqueado"] is True
+    assert client.put(
+        f"/finanzas/movimientos/{movimiento['id']}",
+        json={
+            "tipo": "Ingreso",
+            "categoria": "Ingresos de actividades ordinarias",
+            "concepto": "Intento de edición",
+            "monto": 50000,
+            "fecha": date.today().isoformat(),
+        },
+        headers=auth_headers,
+    ).status_code == 409
+    assert client.delete(
+        f"/finanzas/movimientos/{movimiento['id']}",
+        headers=auth_headers,
+    ).status_code == 409
