@@ -26,7 +26,7 @@ import {
   SK,
   tok,
   w,
-} from './core.js?v=20261222-6';
+} from './core.js?v=20261228-1';
 
 const cats=()=>[...new Set([...CATS,...S.al.map(a=>g(a,'categoria')).filter(Boolean)])];
 const TIPOS_DOCUMENTO_DEPORTISTA=[
@@ -49,7 +49,54 @@ const asistenciasExpandido=new Set();
 const vistaApp={
   pestañas:{kits:'catalogo',finanzas:'resumen',accesos:'todos',reportes:'consolidado'},
   notificacionesAbiertas:false,
+  menuMovilAbierto:false,
+  menuEscritorioExpandido:false,
 };
+const TEMAS=['auto','light','dark'];
+const ETIQUETAS_TEMA={auto:'Automático',light:'Claro',dark:'Oscuro'};
+const ICONOS_TEMA={
+  auto:'<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/>',
+  light:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/>',
+  dark:'<path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/>',
+};
+let temaActual='light';
+let temporizadorMenuEscritorio;
+function sincronizarTema(){
+  const etiqueta=ETIQUETAS_TEMA[temaActual];
+  document.querySelectorAll('[data-theme-toggle]').forEach(boton=>{
+    const svg=boton.querySelector('svg');
+    if(svg)svg.innerHTML=ICONOS_TEMA[temaActual];
+    boton.setAttribute('aria-label',`Tema actual: ${etiqueta}. Cambiar tema`);
+    boton.title=`Tema actual: ${etiqueta}. Haz clic para cambiar`;
+    const texto=boton.querySelector('.theme-label');
+    if(texto)texto.textContent=`Tema: ${etiqueta}`;
+  });
+}
+function cargarTema(){
+  try{
+    const preferido=localStorage.getItem('fvc-theme');
+    if(TEMAS.includes(preferido))temaActual=preferido;
+  }catch(error){
+    console.warn('No se pudo cargar la preferencia de tema.',error);
+  }
+  document.documentElement.dataset.theme=temaActual;
+  sincronizarTema();
+}
+function cambiarTema(){
+  temaActual=TEMAS[(TEMAS.indexOf(temaActual)+1)%TEMAS.length];
+  document.documentElement.dataset.theme=temaActual;
+  try{
+    localStorage.setItem('fvc-theme',temaActual);
+  }catch(error){
+    console.warn('No se pudo guardar la preferencia de tema.',error);
+  }
+  sincronizarTema();
+}
+cargarTema();
+function botonTema(){
+  const etiqueta=ETIQUETAS_TEMA[temaActual];
+  return`<button type="button" class="theme-toggle theme-toggle-sidebar" data-theme-toggle aria-label="Tema actual: ${etiqueta}. Cambiar tema" title="Tema actual: ${etiqueta}. Haz clic para cambiar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONOS_TEMA[temaActual]}</svg><span class="theme-label">Tema: ${etiqueta}</span></button>`;
+}
 const opcionesPestanas={
   kits:[['catalogo','Catálogo'],['solicitudes','Compras pendientes'],['seguimiento','Seguimiento'],['mis-compras','Mis compras']],
   finanzas:[['resumen','Resumen'],['ingresos','Ingresos'],['gastos','Gastos']],
@@ -1436,7 +1483,7 @@ function nivelRendimiento(promedio){
   return NIVELES_RENDIMIENTO.find(nivel=>promedio<nivel.limite)||NIVELES_RENDIMIENTO.at(-1);
 }
 function graficoHexagonal(evaluacion){
-  const W=480,H=360,cx=240,cy=180,radio=104,radioEtiquetas=146;
+  const W=480,H=240,cx=240,cy=120,radio=74,radioEtiquetas=102;
   const habilidades=SK.map(([clave,nombre],indice)=>{
     const angulo=(-90+indice*60)*Math.PI/180;
     const valor=Math.min(100,Math.max(0,Number(evaluacion[clave])||0));
@@ -1469,13 +1516,49 @@ function graficoHexagonal(evaluacion){
     ${habilidades.map(habilidad=>`<text class="radar-label" x="${habilidad.etiqueta.x}" y="${habilidad.etiqueta.y}" text-anchor="${habilidad.ancla}" dominant-baseline="middle">${habilidad.nombre}</text>`).join('')}
   </svg>`;
 }
+function graficoIngresosDashboard(){
+  const meses=Array.from({length:6},(_,indice)=>{
+    const fecha=new Date();
+    fecha.setDate(1);
+    fecha.setMonth(fecha.getMonth()-5+indice);
+    const clave=`${fecha.getFullYear()}-${String(fecha.getMonth()+1).padStart(2,'0')}`;
+    return{
+      clave,
+      fecha,
+      nombre:new Intl.DateTimeFormat('es-CO',{month:'short'}).format(fecha).replace(/\.$/,''),
+      total:S.pa.filter(p=>mes(p)===clave).reduce((suma,pago)=>suma+monto(pago),0),
+    };
+  });
+  const maximo=Math.max(...meses.map(item=>item.total),1);
+  const total=meses.reduce((suma,item)=>suma+item.total,0);
+  const descripcion=meses.map(item=>`${item.nombre} ${item.fecha.getFullYear()}: ${$$(item.total)}`).join('; ');
+  return`<section class="card dashboard-chart-card dashboard-income-chart">
+    <div class="section-heading"><div><p class="eyebrow">FINANZAS</p><h2>Ingresos · 6 meses</h2></div><span class="chart-summary"><b>${$$(total)}</b><small>Total</small></span></div>
+    <div class="income-chart" role="img" aria-label="Ingresos de los últimos seis meses: ${descripcion}">
+      ${meses.map((item,indice)=>`<div class="income-chart-column"><span class="income-chart-track"><i class="${indice===meses.length-1?'is-current':''} ${item.total?'':'is-zero'}" style="--bar-height:${item.total?Math.max(7,item.total/maximo*100):3}%" title="${item.nombre} ${item.fecha.getFullYear()}: ${$$(item.total)}"></i></span><b>${item.nombre}</b></div>`).join('')}
+    </div>
+  </section>`;
+}
+function graficoAsistenciaDashboard(){
+  const total=S.as.length;
+  const presentes=S.as.filter(item=>item.presente!==false).length;
+  const ausencias=total-presentes;
+  const porcentaje=total?pctAs(S.as):0;
+  return`<section class="card dashboard-chart-card dashboard-attendance-chart">
+    <div class="section-heading"><div><p class="eyebrow">ASISTENCIA</p><h2>Registro del plantel</h2></div><span class="dashboard-count">${total}</span></div>
+    <div class="attendance-chart">
+      <div class="attendance-donut ${total?'':'is-empty'}" style="--attendance-percent:${porcentaje}%" role="img" aria-label="${total?`Asistencia registrada: ${porcentaje}%`:'Sin registros de asistencia'}"><div><b>${total?`${porcentaje}%`:'—'}</b><span>${total?'asistió':'sin datos'}</span></div></div>
+      <div class="attendance-legend"><div><i class="is-present"></i><span>Asistieron</span><b>${presentes}</b></div><div><i class="is-absent"></i><span>Ausencias</span><b>${ausencias}</b></div></div>
+    </div>
+  </section>`;
+}
 function rendBase(){
   const u=S.al.filter(act).map(a=>evs(a.id).pop()).filter(Boolean);if(!u.length)return'';
   const promedios=Object.fromEntries(SK.map(([clave])=>[
     clave,
     u.reduce((total,evaluacion)=>total+(+evaluacion[clave]||0),0)/u.length,
   ]));
-  return`<div class="card"><h2>Rendimiento del plantel</h2><p class="sub" style="margin-bottom:0">Promedio de la última evaluación de cada deportista</p><h3 class="radar-heading">Mapa hexagonal de habilidades</h3>${graficoHexagonal(promedios)}
+  return`<div class="card dashboard-performance"><div class="section-heading"><div><p class="eyebrow">RENDIMIENTO</p><h2>Habilidades del plantel</h2></div></div>${graficoHexagonal(promedios)}
   <h2>Niveles de rendimiento</h2><div class="nivel-grid">${NIVELES_RENDIMIENTO.map(n=>`<div class="nivel-item"><span class="p ${n.clase}">${n.nombre}</span><strong>${n.rango}</strong></div>`).join('')}</div></div>`;
 }
 function panelRendimiento(asistencias,evaluaciones,alumnoId){
@@ -2118,10 +2201,10 @@ inicio(){
   const fecha=new Intl.DateTimeFormat('es-CO',{weekday:'long',day:'numeric',month:'long'}).format(new Date());
   if(S.me.rol==='entrenador'){
     const hoyAs=S.as.filter(a=>String(a.fecha)===hoy());
-    return`<section class="dashboard-hero"><div><p class="eyebrow">${fecha} · PANEL DE ENTRENAMIENTO</p><h1>Hola, ${g(S.me,'username')}</h1><p>Tu equipo y su progreso, en un solo lugar.</p></div><div class="hero-icon">${icon('chart',30)}</div></section>
-    <div class="metrics-grid"><div class="metric-card"><span class="metric-icon">${icon('users')}</span><div><span>Deportistas activos</span><b>${S.al.filter(act).length}</b></div></div><div class="metric-card"><span class="metric-icon">${icon('check')}</span><div><span>Asistencias de hoy</span><b>${hoyAs.length}</b></div></div></div>
+    return`<div class="dashboard-layout dashboard-coach-layout"><section class="dashboard-hero"><div><p class="eyebrow">${fecha} · FVC</p><h1>Tu equipo</h1></div><div class="hero-icon">${icon('chart',30)}</div></section>
+    <div class="metrics-grid"><div class="metric-card"><span class="metric-icon">${icon('users')}</span><div><span>Deportistas</span><b>${S.al.filter(act).length}</b></div></div><div class="metric-card"><span class="metric-icon">${icon('check')}</span><div><span>Asistencias hoy</span><b>${hoyAs.length}</b></div></div></div>
     <div class="quick-actions"><a class="quick-action" href="#alumnos">${icon('users')}<span>Ver deportistas</span></a><a class="quick-action" href="#asistencia">${icon('check')}<span>Tomar asistencia</span></a><a class="quick-action" href="#horas">${icon('calendar')}<span>Registrar horas</span></a></div>
-    ${rendBase()}`;
+    ${rendBase()}</div>`;
   }
   const administrador=S.me.rol==='administrador';
   const m=hoy().slice(0,7),ing=S.pa.filter(p=>mes(p)==m).reduce((s,p)=>s+monto(p),0),pc=porCobrar();
@@ -2130,12 +2213,28 @@ inicio(){
     return Number(s.saldo_pendiente)>0&&restantes>=0&&restantes<=5;
   }).sort((a,b)=>String(a.fecha_fin).localeCompare(String(b.fecha_fin)));
   const activos=S.al.filter(act).length;
-  return`<section class="dashboard-hero"><div><p class="eyebrow">${fecha} · RESUMEN DE LA ESCUELA</p><h1>Hola, equipo FVC</h1><p>Un vistazo a la actividad y las prioridades de hoy.</p></div><div class="hero-icon">${icon('chart',30)}</div></section>
-  <div class="metrics-grid"><div class="metric-card featured"><span class="metric-icon">${icon('wallet')}</span><div><span>Ingresos del mes</span><b>${$$(ing)}</b><small>Mes actual</small></div></div><div class="metric-card"><span class="metric-icon">${icon('users')}</span><div><span>Deportistas activos</span><b>${activos}</b><small>En la escuela</small></div></div><div class="metric-card"><span class="metric-icon">${icon('tag')}</span><div><span>Por cobrar</span><b>${pc.length}</b><small>Requieren seguimiento</small></div></div><div class="metric-card"><span class="metric-icon">${icon('check')}</span><div><span>Asistencia</span><b>${pctAs(S.as)}%</b><small>Registros acumulados</small></div></div></div>
+  const asistencia=pctAs(S.as);
+  const categorias=cats().map(nombre=>({
+    nombre,
+    cantidad:S.al.filter(a=>act(a)&&g(a,'categoria')===nombre).length,
+  }));
+  const totalCategorias=categorias.reduce((total,categoria)=>total+categoria.cantidad,0);
+  const coloresCategorias=['#2563eb','#10b981','#f59e0b','#8b5cf6','#06b6d4','#f97316','#e11d48','#6366f1','#14b8a6','#84cc16'];
+  let avanceCategorias=0;
+  const segmentosCategorias=totalCategorias
+    ?categorias.map((categoria,indice)=>{
+      const inicio=avanceCategorias;
+      avanceCategorias+=categoria.cantidad/totalCategorias*100;
+      return`${coloresCategorias[indice%coloresCategorias.length]} ${inicio}% ${avanceCategorias}%`;
+    }).join(',')
+    :'var(--l) 0 100%';
+  const alertasVencimiento=recordatorios.length
+    ?`<div class="dashboard-reminders"><div class="dashboard-reminders-heading"><span><i>${icon('calendar',14)}</i> Próximos pagos</span><b class="dashboard-count">${recordatorios.length}</b><a href="#pagos">Ver todos</a></div><div class="dashboard-reminder-list">${recordatorios.slice(0,8).map(item=>{const restantes=dias(String(item.fecha_fin)),alumno=S.al.find(a=>a.id===item.alumno_id);return`<div class="dashboard-reminder-row"><span class="reminder-icon">${icon('calendar',15)}</span><div><b>${alumno?nom(alumno):'Deportista'}</b><small>${restantes===0?'Hoy':`${restantes} días`}</small></div><b>${$$(item.saldo_pendiente)}</b></div>`}).join('')}</div></div>`
+    :'';
+  return`<div class="dashboard-layout"><section class="dashboard-hero"><div><p class="eyebrow">${fecha} · FVC</p><h1>Resumen de la escuela</h1></div><div class="hero-icon">${icon('chart',30)}</div></section>
+  <div class="metrics-grid"><div class="metric-card featured"><span class="metric-icon">${icon('wallet')}</span><div><span>Ingresos del mes</span><b>${$$(ing)}</b></div></div><div class="metric-card"><span class="metric-icon">${icon('users')}</span><div><span>Deportistas activos</span><b>${activos}</b></div></div><div class="metric-card"><span class="metric-icon">${icon('tag')}</span><div><span>Por cobrar</span><b>${pc.length}</b></div></div><div class="metric-card metric-attendance"><span class="metric-icon">${icon('check')}</span><div><span>Asistencia</span><b>${asistencia}%</b></div><span class="metric-donut" style="--progress:${asistencia}%" role="img" aria-label="Asistencia: ${asistencia}%"><span>${asistencia}%</span></span></div></div>
   <section class="quick-actions"><a class="quick-action" href="#alumnos" onclick="setTimeout(nuevoAlumno,50)">${icon('users')}<span>Nuevo deportista</span></a>${administrador?`<button class="quick-action" onclick="elegirAlumno()">${icon('wallet')}<span>Registrar pago</span></button>`:''}<a class="quick-action" href="#asistencia">${icon('check')}<span>Tomar asistencia</span></a></section>
-  ${recordatorios.length?`<section class="card"><div class="section-heading"><div><p class="eyebrow">SEGUIMIENTO</p><h2>Recordatorios de pago · próximos 5 días</h2></div><a href="#pagos">Ver pagos</a></div>${recordatorios.slice(0,8).map(item=>{const restantes=dias(String(item.fecha_fin)),alumno=S.al.find(a=>a.id===item.alumno_id);return`<div class="r"><div><b>${alumno?nom(alumno):'Deportista'}</b><small>${g(item,'plan')} · ${restantes===0?'Vence hoy':`Vence en ${restantes} días`} · ${fechaCorta(item.fecha_fin)}</small></div><b>${$$(item.saldo_pendiente)}</b></div>`}).join('')}</section>`:''}
-  <div class="dashboard-columns"><section class="card"><div class="section-heading"><div><p class="eyebrow">SEGUIMIENTO</p><h2>Por cobrar</h2></div><a href="#pagos">Ver pagos</a></div>${pc.length?pc.slice(0,5).map(x=>`<div class="r"><div><b>${nom(x.a)}</b><small>${x.s?g(plan(x.s.plan_id),'nombre')+' · ':''}${g(x.a,'categoria')} · ${x.e[2]}</small></div><span class="p ${x.e[1]}">${x.e[0]}</span></div>`).join(''):'<p class="empty">Todos los deportistas están al día.</p>'}</section><section class="card"><div class="section-heading"><div><p class="eyebrow">COMPOSICIÓN</p><h2>Deportistas por categoría</h2></div></div>${cats().map(c=>{const n=S.al.filter(a=>act(a)&&g(a,'categoria')==c).length,t=activos||1;return bar(c,100*n/t,n)}).join('')||'<p class="empty">Aún no hay categorías registradas.</p>'}</section></div>
-  ${rendBase()}`;
+  <div class="dashboard-columns"><section class="card dashboard-debts"><div class="section-heading"><div><p class="eyebrow">PAGOS</p><h2>Por cobrar <span class="dashboard-count">${pc.length}</span></h2></div><a href="#pagos">Ver todos</a></div>${pc.length?pc.slice(0,5).map(x=>`<div class="r dashboard-debt-row"><div><b>${nom(x.a)}</b><small>${g(x.a,'categoria')}</small></div><span class="p ${x.e[1]}">${x.e[0]}</span></div>`).join(''):'<p class="empty">Todo al día.</p>'}${alertasVencimiento}</section><div class="dashboard-visual-column"><section class="card dashboard-category"><div class="section-heading"><div><p class="eyebrow">PLANTEL</p><h2>Por categoría</h2></div><span class="dashboard-count">${activos}</span></div><div class="category-overview"><div class="category-donut" style="--category-segments:${segmentosCategorias}" role="img" aria-label="Distribución de ${totalCategorias} deportistas por categoría"><div><b>${totalCategorias}</b><span>activos</span></div></div><div class="category-legend">${categorias.map((categoria,indice)=>`<div class="category-legend-item ${categoria.cantidad?'':'is-empty'}"><i style="--category-color:${coloresCategorias[indice%coloresCategorias.length]}"></i><span>${categoria.nombre}</span><b>${categoria.cantidad}</b></div>`).join('')}</div></div></section>${graficoIngresosDashboard()}${graficoAsistenciaDashboard()}${rendBase()}</div></div></div>`;
 },
 alumnos(){
   const puedeGestionar=['administrador','colaborador'].includes(S.me.rol);
@@ -2483,19 +2582,54 @@ function cerrarNotificaciones(){
   vistaApp.notificacionesAbiertas=false;
   render();
 }
+function sincronizarMenuMovil(){
+  const side=$('#side'),backdrop=$('#mobile-nav-backdrop'),toggle=$('#mobile-menu-toggle');
+  const movil=innerWidth<900,abierto=movil&&vistaApp.menuMovilAbierto;
+  const temaMovil=$('#mobile-theme-toggle');
+  if(side) {
+    side.classList.toggle('mobile-open',abierto);
+    side.setAttribute('aria-hidden',String(movil&&!abierto));
+  }
+  document.body.classList.toggle('desktop-nav-expanded',!movil&&vistaApp.menuEscritorioExpandido);
+  if(backdrop)backdrop.hidden=!abierto;
+  if(temaMovil)temaMovil.hidden=!S.me.rol;
+  if(toggle){
+    toggle.hidden=!S.me.rol||!movil;
+    toggle.setAttribute('aria-expanded',String(abierto));
+    toggle.setAttribute('aria-label',abierto?'Cerrar menú':'Abrir menú');
+  }
+  document.body.classList.toggle('mobile-nav-open',abierto);
+}
+function alternarMenuMovil(){
+  vistaApp.menuMovilAbierto=!vistaApp.menuMovilAbierto;
+  sincronizarMenuMovil();
+}
+function cerrarMenuMovil(){
+  vistaApp.menuMovilAbierto=false;
+  sincronizarMenuMovil();
+}
+function expandirMenuEscritorio(expandido){
+  if(innerWidth<900||!S.me.rol)return;
+  clearTimeout(temporizadorMenuEscritorio);
+  vistaApp.menuEscritorioExpandido=expandido;
+  sincronizarMenuMovil();
+}
+function programarCierreMenuEscritorio(respetarFoco=true){
+  clearTimeout(temporizadorMenuEscritorio);
+  temporizadorMenuEscritorio=setTimeout(()=>{
+    const side=$('#side');
+    if(!side?.matches(':hover')&&(!respetarFoco||!side?.contains(document.activeElement))){
+      expandirMenuEscritorio(false);
+    }
+  },420);
+}
 function skeletonInicio(){
   return`<section class="dashboard-hero skeleton-screen"><div class="skeleton-block skeleton-heading"></div><div class="skeleton-block skeleton-copy"></div></section>
     <div class="metrics-grid">${Array.from({length:4},()=>'<div class="skeleton-card skeleton-block"></div>').join('')}</div>
     <div class="card skeleton-screen"><div class="skeleton-block skeleton-heading"></div>${Array.from({length:4},()=>'<div class="skeleton-row skeleton-block"></div>').join('')}</div>`;
 }
 function render(){
-  const logoutMovil=$('#mobile-logout');
-  if(logoutMovil)logoutMovil.hidden=!S.me.rol||S.demo;
-  const cuentaMovil=$('#mobile-account');
-  if(cuentaMovil){
-    cuentaMovil.hidden=!S.me.rol||S.demo;
-    cuentaMovil.classList.toggle('on',location.hash==='#cuenta');
-  }
+  sincronizarMenuMovil();
   const mobileNotifications=$('#mobile-notifications');
   if(mobileNotifications){
     const totalNotificaciones=cantidadNotificaciones();
@@ -2510,6 +2644,7 @@ function render(){
     notificationPanel.hidden=!vistaApp.notificacionesAbiertas||!S.me.rol||S.demo;
   }
   if(!S.me.rol&&!S.demo){
+    $('#v').classList.remove('dashboard-view');
     $('#side').innerHTML='<div class="logo">FVC<b>.</b><small>Volleyball Club Noeud Sportif</small></div>';
     $('#bn').innerHTML='';
     $('#v').innerHTML=skeletonInicio();
@@ -2517,6 +2652,7 @@ function render(){
   }
   const rol=S.me.rol;
   if(['alumno','acudiente'].includes(rol)){
+    $('#v').classList.remove('dashboard-view');
     const esCuenta=location.hash==='#cuenta';
     const [vista,deportistaId]=location.hash.slice(1).split('/');
     const esKits=vista==='kits';
@@ -2534,8 +2670,8 @@ function render(){
     ];
     const url=n=>n[0]==='cuenta'?'#cuenta':`#${n[0]}${deportistaId?'/'+encodeURIComponent(deportistaId):''}`;
     const activa=n=>n[0]===(esCuenta?'cuenta':esKits?'kits':seccion);
-    const enlaces=nav.map(n=>`<a data-p="${n[0]}" href="${url(n)}" class="${activa(n)?'on':''}">${icon(n[1])}<span class="nav-label">${n[2]}</span></a>`).join('');
-    $('#side').innerHTML=`<div class="logo">FVC<b>.</b><small>Mi espacio</small></div>${botonNotificaciones('desktop-notifications')}${enlaces}<div class="side-user">${g(S.me,'username')}<br>${rolNombre(S.me.rol)}</div><a class="out" onclick="salir()">Cerrar sesión</a>`;
+    const enlaces=nav.map(n=>`<a data-p="${n[0]}" href="${url(n)}" class="${activa(n)?'on':''}" title="${n[2]}">${icon(n[1])}<span class="nav-label">${n[2]}</span></a>`).join('');
+    $('#side').innerHTML=`<div class="logo">FVC<b>.</b><small>Mi espacio</small></div>${botonNotificaciones('desktop-notifications')}${enlaces}<div class="side-user">${g(S.me,'username')}<br>${rolNombre(S.me.rol)}</div>${botonTema()}<a class="out" onclick="salir()" title="Cerrar sesión">${icon('logout')}<span class="nav-label">Cerrar sesión</span></a>`;
     $('#bn').innerHTML=nav.map(n=>`<a href="${url(n)}" class="${activa(n)?'on':''}">${icon(n[1])}<span>${n[2]}</span></a>`).join('');
     $('#v').innerHTML=(S.error?`<div class="card" role="alert">${esc(S.error)}</div>`:'')+(esCuenta?P.cuenta():esKits?P.kits():P.portal(deportistaId,seccion));
     return;
@@ -2556,24 +2692,59 @@ function render(){
       ? 'inicio'
     : requested;
   const p=p0==='alumno'?'alumnos':p0;
+  $('#v').classList.toggle('dashboard-view',p0==='inicio');
   const pendientes=rol==='administrador'?(S.solicitudes_pago||[]).length:0;
   const badge=n=>n[0]==='pagos'&&pendientes?`<span class="nav-count" aria-label="${pendientes} pagos pendientes de revisión">${pendientes}</span>`:'';
-  const nav=items.map(n=>`<a data-p="${n[0]}" href="#${n[0]}" class="${n[0]===p?'on':''}">${icon(n[1])}<span class="nav-label">${n[2]}</span>${badge(n)}</a>`).join('');
+  const nav=items.map(n=>`<a data-p="${n[0]}" href="#${n[0]}" class="${n[0]===p?'on':''}" title="${n[2]}">${icon(n[1])}<span class="nav-label">${n[2]}</span>${badge(n)}</a>`).join('');
   const error=S.error?`<div class="card" role="alert">${esc(S.error)}</div>`:'';
-  $('#side').innerHTML=`<div class="logo">FVC<b>.</b><small>Volleyball Club Noeud Sportif</small></div>${botonNotificaciones('desktop-notifications')}${nav}<div class="side-user">${g(S.me,'username')}<br>${rolNombre(S.me.rol)}</div><a class="out" onclick="salir()">Cerrar sesión</a>`;
+  $('#side').innerHTML=`<div class="logo">FVC<b>.</b><small>Volleyball Club Noeud Sportif</small></div>${botonNotificaciones('desktop-notifications')}${nav}<div class="side-user">${g(S.me,'username')}<br>${rolNombre(S.me.rol)}</div>${botonTema()}<a class="out" onclick="salir()" title="Cerrar sesión">${icon('logout')}<span class="nav-label">Cerrar sesión</span></a>`;
   $('#bn').innerHTML=items.map(n=>`<a href="#${n[0]}" class="${n[0]===p?'on':''}">${icon(n[1])}<span>${n[2]}</span>${badge(n)}</a>`).join('');
   $('#v').innerHTML=(S.demo?'<div class="card" style="color:var(--w)">Modo demostración: no se pudo leer la API, así que estos datos son de ejemplo y no se guardan.</div>':'')+error+(P[p0]||P.inicio)(arg);
 }
 document.addEventListener('click',event=>{
+  if(event.target.closest('[data-theme-toggle]'))cambiarTema();
+  if(vistaApp.menuMovilAbierto&&event.target.closest('#side a[href^="#"]')){
+    cerrarMenuMovil();
+  }
+  if(vistaApp.menuEscritorioExpandido&&event.target.closest('#side a[href^="#"]')){
+    expandirMenuEscritorio(false);
+  }
   if(vistaApp.notificacionesAbiertas&&!event.target.closest('.notification-trigger, .notification-panel')){
     vistaApp.notificacionesAbiertas=false;
     render();
   }
 });
 document.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&vistaApp.menuMovilAbierto)cerrarMenuMovil();
+  if(event.key==='Escape'&&vistaApp.menuEscritorioExpandido)expandirMenuEscritorio(false);
   if(event.key==='Escape'&&vistaApp.notificacionesAbiertas)cerrarNotificaciones();
 });
+document.addEventListener('pointermove',event=>{
+  if(event.pointerType!=='mouse'&&event.pointerType!=='pen')return;
+  if(innerWidth<900||!S.me.rol)return;
+  const side=$('#side');
+  if(event.clientX<=84){
+    expandirMenuEscritorio(true);
+  }else if(vistaApp.menuEscritorioExpandido&&!side?.matches(':hover')){
+    programarCierreMenuEscritorio(false);
+  }
+});
+document.querySelector('#side')?.addEventListener('focusin',()=>{
+  if(innerWidth>=900)expandirMenuEscritorio(true);
+});
+document.querySelector('#side')?.addEventListener('focusout',()=>{
+  if(innerWidth>=900)programarCierreMenuEscritorio();
+});
+addEventListener('resize',()=>{
+  if(innerWidth>=900&&vistaApp.menuMovilAbierto)cerrarMenuMovil();
+  if(innerWidth<900){
+    clearTimeout(temporizadorMenuEscritorio);
+    vistaApp.menuEscritorioExpandido=false;
+  }
+  sincronizarMenuMovil();
+});
 addEventListener('hashchange',()=>{
+  cerrarMenuMovil();
   render();
   const pagina=location.hash.slice(1).split('/')[0];
   if(S.me.rol==='administrador'&&['pagos','configuracion-pago'].includes(pagina)){
@@ -2655,6 +2826,8 @@ Object.assign(window,{
   editarHorasTrabajadas,
   cambiarRangoHorasCoach,
   seleccionarPestana,
+  alternarMenuMovil,
+  cerrarMenuMovil,
   alternarNotificaciones,
   cerrarNotificaciones,
   descargarReporte,
@@ -2665,4 +2838,11 @@ Object.defineProperties(window,{
   asF:{configurable:true,get:()=>asF,set:value=>{asF=value}},
 });
 render();
-load().then(render);
+load().then(()=>{
+  render();
+  const loader=$('#app-loader');
+  if(loader){
+    loader.classList.add('is-hidden');
+    setTimeout(()=>{loader.hidden=true},300);
+  }
+});

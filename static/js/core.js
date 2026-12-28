@@ -244,6 +244,10 @@ function demo() {
 export async function load() {
   try {
     S.me = await api('/auth/me');
+    const bienvenida = document.getElementById('loading-welcome');
+    if (bienvenida && S.me.username) {
+      bienvenida.textContent = `¡Bienvenido, ${S.me.username}!`;
+    }
   } catch (e) {
     if (e === 0) return;
     S.demo = true;

@@ -1,31 +1,49 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="es" data-theme="light">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#10253a">
+<meta name="theme-color" content="#172B4D">
 <title>FVC Volleyball Club Noeud Sportif</title>
 <link rel="manifest" href="/static/manifest.webmanifest">
-<link rel="stylesheet" href="/static/css/app.css?v=20261225-1">
+<script>
+try {
+  const theme = localStorage.getItem('fvc-theme');
+  if (['auto', 'light', 'dark'].includes(theme)) document.documentElement.dataset.theme = theme;
+} catch (error) {
+  console.warn('No se pudo leer la preferencia de tema.', error);
+}
+</script>
+<link rel="stylesheet" href="/static/css/app.css?v=20261228-4">
 </head>
 <body>
 <div id="loading-progress" class="top-progress" role="progressbar" aria-label="Cargando"></div>
+<div id="app-loader" class="app-loading" role="status" aria-live="polite">
+  <div class="app-loading-card">
+    <img src="/static/logo.png" alt="Logo FVC Volleyball Club">
+    <p class="eyebrow">FVC VOLLEYBALL CLUB NOEUD SPORTIF</p>
+    <h1 id="loading-welcome">Preparando tu espacio</h1>
+    <p>Estamos cargando la aplicación.</p>
+    <span class="app-loading-spinner" aria-hidden="true"></span>
+  </div>
+</div>
 <header class="mobile-header">
   <div class="mobile-brand"><strong>FVC<span>.</span></strong><small>Volleyball Club Noeud Sportif</small></div>
-  <button id="mobile-notifications" class="mobile-action notification-button notification-trigger" type="button" aria-label="Notificaciones" onclick="alternarNotificaciones()" hidden></button>
-  <a id="mobile-account" class="mobile-action" href="#cuenta" aria-label="Mi cuenta" hidden>
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span>Mi cuenta</span>
-  </a>
-  <button id="mobile-logout" class="mobile-action" onclick="salir()" aria-label="Cerrar sesión" hidden>
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 17l5-5-5-5"/><path d="M15 12H3"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/></svg><span>Salir</span>
+  <button id="mobile-menu-toggle" class="mobile-action mobile-menu-toggle" type="button" aria-label="Abrir menú" aria-controls="side" aria-expanded="false" onclick="alternarMenuMovil()" hidden>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>Menú</span>
   </button>
+  <button id="mobile-theme-toggle" class="mobile-action theme-toggle" type="button" data-theme-toggle hidden>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg><span class="theme-label"></span>
+  </button>
+  <button id="mobile-notifications" class="mobile-action notification-button notification-trigger" type="button" aria-label="Notificaciones" onclick="alternarNotificaciones()" hidden></button>
 </header>
-<aside id="side"></aside>
+<button id="mobile-nav-backdrop" class="mobile-nav-backdrop" type="button" aria-label="Cerrar menú" onclick="cerrarMenuMovil()" hidden></button>
+<aside id="side" aria-label="Navegación principal"></aside>
 <section id="notification-panel" class="notification-panel" aria-label="Notificaciones" hidden></section>
 <main id="v"></main>
 <nav class="bn" id="bn"></nav>
 <dialog id="d"></dialog>
 <script src="/static/js/pwa.js" defer></script>
-<script type="module" src="/static/js/app.js?v=20261228-1"></script>
+<script type="module" src="/static/js/app.js?v=20261228-5"></script>
 </body>
 </html>
