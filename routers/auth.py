@@ -367,22 +367,10 @@ def alumnos_accesibles(db: Session, usuario: models.UsuarioModel):
     if usuario.rol in {"alumno", "acudiente"}:
         return alumnos_vinculados(db, usuario)
     if usuario.rol == "entrenador":
-        categorias = [
-            categoria
-            for (categoria,) in db.query(models.HorarioCoachModel.categoria)
-            .filter(models.HorarioCoachModel.coach_id == usuario.id)
-            .distinct()
-            .all()
-        ]
-        if not categorias:
-            return []
         return [
             alumno_id
             for (alumno_id,) in db.query(models.AlumnoModel.id)
-            .filter(
-                models.AlumnoModel.activo.is_(True),
-                models.AlumnoModel.categoria.in_(categorias),
-            )
+            .filter(models.AlumnoModel.activo.is_(True))
             .all()
         ]
     return []

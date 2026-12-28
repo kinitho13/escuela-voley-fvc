@@ -1,5 +1,3 @@
-from datetime import time
-
 import pytest
 from sqlalchemy import create_engine, text
 
@@ -58,8 +56,8 @@ def _request_from_ip(ip_address):
     })
 
 
-def test_coach_solo_ve_deportistas_y_mediciones_de_sus_categorias(
-    client, db_session, auth_headers
+def test_coach_ve_deportistas_activos_sin_horarios_asignados(
+    client, auth_headers
 ):
     juvenil = client.post(
         "/alumnos/",
@@ -106,18 +104,6 @@ def test_coach_solo_ve_deportistas_y_mediciones_de_sus_categorias(
         headers=auth_headers,
     )
     assert coach.status_code == 201
-    administrador = db_session.query(models.UsuarioModel).filter_by(
-        username="test-admin"
-    ).one()
-    db_session.add(models.HorarioCoachModel(
-        coach_id=coach.json()["id"],
-        dia_semana=0,
-        categoria="Juvenil",
-        hora_inicio=time(16, 0),
-        hora_fin=time(17, 0),
-        creado_por=administrador.id,
-    ))
-    db_session.commit()
     login = client.post(
         "/token",
         data={"username": "coach-seguridad", "password": "coach-password"},
@@ -128,11 +114,12 @@ def test_coach_solo_ve_deportistas_y_mediciones_de_sus_categorias(
     deportistas = client.get("/alumnos/", headers=headers)
     medidas = client.get("/evaluaciones/antropometricas", headers=headers)
     asistencias = client.get("/asistencias/", headers=headers)
-    assert [item["id"] for item in deportistas.json()] == [juvenil["id"]]
-    assert [item["alumno_id"] for item in medidas.json()] == [juvenil["id"]]
-    assert [item["alumno_id"] for item in asistencias.json()] == [juvenil["id"]]
+    ids_deportistas = [juvenil["id"], mini["id"]]
+    assert [item["id"] for item in deportistas.json()] == ids_deportistas
+    assert [item["alumno_id"] for item in medidas.json()] == ids_deportistas
+    assert [item["alumno_id"] for item in asistencias.json()] == ids_deportistas
 
-    medicion_fuera_de_alcance = client.post(
+    medicion = client.post(
         "/evaluaciones/antropometricas",
         json={
             "alumno_id": mini["id"],
@@ -143,8 +130,8 @@ def test_coach_solo_ve_deportistas_y_mediciones_de_sus_categorias(
         },
         headers=headers,
     )
-    assert medicion_fuera_de_alcance.status_code == 404
-    asistencia_fuera_de_alcance = client.post(
+    assert medicion.status_code == 201
+    asistencia = client.post(
         "/asistencias/",
         json={
             "alumno_id": mini["id"],
@@ -153,7 +140,7 @@ def test_coach_solo_ve_deportistas_y_mediciones_de_sus_categorias(
         },
         headers=headers,
     )
-    assert asistencia_fuera_de_alcance.status_code == 404
+    assert asistencia.status_code == 201
 
 
 def test_diagnostico_brevo_restringido_a_administradores(
