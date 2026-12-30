@@ -108,6 +108,7 @@ def respuestas_suscripciones(
             fecha_inicio=suscripcion.fecha_inicio,
             fecha_fin=suscripcion.fecha_fin,
             corte_dia=suscripcion.corte_dia,
+            precio_acordado=precio,
             estado=suscripcion.estado,
             estado_pago=estado_pago,
             total_pagado=total_pagado,
@@ -136,6 +137,7 @@ class SuscripcionResponse(SuscripcionCreate):
 
     id: int
     corte_dia: Optional[int]
+    precio_acordado: Decimal
     estado: str
     estado_pago: str
     total_pagado: Decimal

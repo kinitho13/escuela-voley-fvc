@@ -455,6 +455,7 @@ def test_editar_plan_conserva_precio_acordado_y_aplica_nuevo_precio_al_renovar(c
         item["id"]: item for item in client.get("/suscripciones/", headers=auth_headers).json()
     }
     assert membresias[suscripcion_actual["id"]]["saldo_pendiente"] == "50000.00"
+    assert membresias[suscripcion_actual["id"]]["precio_acordado"] == "50000.00"
     assert membresias[suscripcion_actual["id"]]["fecha_fin"] == (
         date.today() + timedelta(days=30)
     ).isoformat()

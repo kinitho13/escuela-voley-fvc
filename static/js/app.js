@@ -255,10 +255,15 @@ function est(a){
     (x,y)=>(prioridad[y[0]]||0)-(prioridad[x[0]]||0),
   )[0];
 }
+const puedeCobrarMembresia=s=>s.estado_pago!=='Cortesía'&&(s.estado==='Vencida'||Number(s.saldo_pendiente)>0);
+const puedeCobrarAlumno=id=>{
+  const membresias=S.su.filter(s=>s.alumno_id==id);
+  return !membresias.length||membresias.some(puedeCobrarMembresia);
+};
 const porCobrar=()=>S.al.filter(act).flatMap(a=>{
   const membresias=S.su.filter(s=>s.alumno_id==a.id);
   if(!membresias.length)return[{a,s:null,e:est(a)}];
-  return membresias.map(s=>({a,s,e:estadoSuscripcion(s)})).filter(item=>item.e[1]!=='ok');
+  return membresias.map(s=>({a,s,e:estadoSuscripcion(s)})).filter(item=>puedeCobrarMembresia(item.s));
 });
 const wa=a=>'https://wa.me/'+String(g(a,'telefono_acudiente','telefono')).replace(/\D/g,'')+'?text='+encodeURIComponent('Hola, te escribimos de la escuela FVC: la mensualidad de '+nom(a)+' está pendiente. ¡Gracias!');
 const pctAs=l=>l.length?Math.round(100*l.filter(x=>x.presente!==false).length/l.length):0;
@@ -1200,9 +1205,13 @@ function cobrar(id,suscripcionId=null){
   if(!s)return alert('No encontré la asignación que deseas cobrar.');
   const venc=s.estado=='Vencida',sp=+s.saldo_pendiente||0,p=plan(s.plan_id);
   if(s.estado_pago=='Cortesía')return alert('Es una membresía de cortesía: no requiere pago.');
-  if(!venc&&sp<=0)return alert('La membresía de '+nom(a)+' ya está pagada hasta el '+s.fecha_fin+'. Podrás cobrar cuando venza.');
   const recargo=Number(s.recargo_extemporaneo)||0;
-  F((venc?'Renovar y cobrar · ':'Cobrar saldo · ')+nom(a),[{n:'monto',l:venc?'Monto (incluye recargo si está vencido)':'Monto (saldo pendiente)',t:'number',v:venc?precio(p)+recargo:sp},...metodo()],async v=>{
+  if(!venc&&sp<=0)return alert('La membresía de '+nom(a)+' ya está pagada hasta el '+s.fecha_fin+'. Podrás cobrar cuando venza.');
+  const montoRenovacion=Number(s.precio_acordado??precio(p))+(venc?recargo:0);
+  F((venc?'Renovar y cobrar · ':'Cobrar saldo · ')+nom(a),[
+    {n:'monto',l:venc?'Monto de renovación (incluye recargo si está vencido)':'Monto (saldo pendiente)',t:'number',v:venc?montoRenovacion:sp,x:venc?`min=${montoRenovacion} max=${montoRenovacion} step=0.01 readonly`:`min=0.01 max=${sp} step=0.01`},
+    ...metodo(),
+  ],async v=>{
     let sid=s.id;
     if(venc){
       w();
@@ -2468,7 +2477,7 @@ alumnos(){
     <label>Estado<select onchange="cambiarFiltro('alumnos','estado',this.value)">${opcionesFiltro([['','Todos'],['activo','Activos'],['inactivo','Inactivos']],filtro.estado)}</select></label>
     <button class="btn sec clear-filter" onclick="limpiarFiltros('alumnos')">Limpiar filtros</button>
   </div>
-  <div class="card"><p class="sub">${lista.length} de ${S.al.length} deportistas</p>${lista.length?lista.map(a=>{const e=est(a),pendientes=datosPendientesAlumno(a);return`<div class="r athlete-row">${avatar(a)}<a href="#alumno/${a.id}" style="color:inherit;text-decoration:none"><b>${nom(a)}</b><small>${g(a,'categoria')} · ${g(a,'telefono_acudiente','telefono')||'sin teléfono'}${act(a)?'':' · Inactivo'}</small></a><div class="athlete-actions">${pendientes.length?`<span class="p w" title="${esc('Datos pendientes: '+pendientes.join(', '))}" aria-label="${esc('Datos pendientes: '+pendientes.join(', '))}">⚠ Incompleta</span>`:''}<span class="p ${e[1]}">${e[0]}</span>${puedeGestionar?`<button class="btn sec" aria-label="Eliminar deportista" title="Eliminar deportista" onclick="eliminarDeportista(${a.id})">${icon('trash',15)}<span>Eliminar</span></button>`:''}${administrador?`<button class="btn sec" onclick="cobrar(${a.id})">Cobrar</button>`:''}</div></div>`}).join(''):S.al.length?'<p class="empty">No hay deportistas que coincidan con los filtros.</p>':S.me.rol==='entrenador'?'<p class="empty">No hay deportistas activos para mostrar.</p>':'<p class="empty">Aún no hay deportistas. Agrega el primero o impórtalos desde Excel.</p>'}</div>`;
+  <div class="card"><p class="sub">${lista.length} de ${S.al.length} deportistas</p>${lista.length?lista.map(a=>{const e=est(a),pendientes=datosPendientesAlumno(a);return`<div class="r athlete-row">${avatar(a)}<a href="#alumno/${a.id}" style="color:inherit;text-decoration:none"><b>${nom(a)}</b><small>${g(a,'categoria')} · ${g(a,'telefono_acudiente','telefono')||'sin teléfono'}${act(a)?'':' · Inactivo'}</small></a><div class="athlete-actions">${pendientes.length?`<span class="p w" title="${esc('Datos pendientes: '+pendientes.join(', '))}" aria-label="${esc('Datos pendientes: '+pendientes.join(', '))}">⚠ Incompleta</span>`:''}<span class="p ${e[1]}">${e[0]}</span>${puedeGestionar?`<button class="btn sec" aria-label="Eliminar deportista" title="Eliminar deportista" onclick="eliminarDeportista(${a.id})">${icon('trash',15)}<span>Eliminar</span></button>`:''}${administrador&&puedeCobrarAlumno(a.id)?`<button class="btn sec" onclick="cobrar(${a.id})">Cobrar</button>`:''}</div></div>`}).join(''):S.al.length?'<p class="empty">No hay deportistas que coincidan con los filtros.</p>':S.me.rol==='entrenador'?'<p class="empty">No hay deportistas activos para mostrar.</p>':'<p class="empty">Aún no hay deportistas. Agrega el primero o impórtalos desde Excel.</p>'}</div>`;
 },
 portal(deportistaId,seccion='rendimiento'){
   const acudiente=S.me.rol==='acudiente';
@@ -2593,9 +2602,9 @@ alumno(id){
   const membresias=S.su.filter(s=>s.alumno_id==a.id).sort((x,y)=>String(y.fecha_fin).localeCompare(String(x.fecha_fin)));
   const asi=S.as.filter(x=>x.alumno_id==a.id).sort((p,q)=>String(q.fecha).localeCompare(String(p.fecha))),ev=evs(a.id),medidas=medidasPorAlumno(a.id);
   return`<a href="#alumnos" style="color:var(--b);font-weight:600;text-decoration:none">Volver a deportistas</a>
-  <div class="top" style="margin-top:10px"><div><h1>${nom(a)}</h1><p class="sub">${g(a,'categoria')} · ${edad}Doc. ${g(a,'documento')||'Pendiente'}${act(a)?'':' · Inactivo'}</p>${pendientes.length?`<p class="p w" role="status">⚠ Datos pendientes: ${esc(pendientes.join(', '))}</p>`:''}</div><div>${S.me.rol==='administrador'?`<button class="btn" onclick="cobrar(${a.id})">Cobrar</button>`:''}${puedeAsignar?` <button class="btn" onclick="asignarPlan(${a.id})">Asignar plan</button>`:''}${pe?` <button class="btn sec" onclick="gestionarDocumentosAlumno(${a.id})">Documentación</button> <button class="btn sec" onclick="editarAlumno(${a.id})">Editar datos</button> <button class="btn sec" onclick="estadoAlumno(${a.id},${!act(a)})">${act(a)?'Desactivar':'Activar'}</button>`:''}${puedeEliminar?` <button class="btn danger" onclick="eliminarDeportista(${a.id})">${icon('trash',15)} Eliminar deportista</button>`:''}</div></div>
+  <div class="top" style="margin-top:10px"><div><h1>${nom(a)}</h1><p class="sub">${g(a,'categoria')} · ${edad}Doc. ${g(a,'documento')||'Pendiente'}${act(a)?'':' · Inactivo'}</p>${pendientes.length?`<p class="p w" role="status">⚠ Datos pendientes: ${esc(pendientes.join(', '))}</p>`:''}</div><div>${S.me.rol==='administrador'&&puedeCobrarAlumno(a.id)?`<button class="btn" onclick="cobrar(${a.id})">Cobrar</button>`:''}${puedeAsignar?` <button class="btn" onclick="asignarPlan(${a.id})">Asignar plan</button>`:''}${pe?` <button class="btn sec" onclick="gestionarDocumentosAlumno(${a.id})">Documentación</button> <button class="btn sec" onclick="editarAlumno(${a.id})">Editar datos</button> <button class="btn sec" onclick="estadoAlumno(${a.id},${!act(a)})">${act(a)?'Desactivar':'Activar'}</button>`:''}${puedeEliminar?` <button class="btn danger" onclick="eliminarDeportista(${a.id})">${icon('trash',15)} Eliminar deportista</button>`:''}</div></div>
   <div class="g"><div class="k"><b>${pctAs(asi)}%</b><span>Asistencia</span></div><div class="k"><span class="p ${e[1]}">${e[0]}</span><br><span>${e[2]}</span></div>${ev.length?`<div class="k hi"><b>${prom(ev[ev.length-1]).toFixed(1)}</b><span>Rendimiento (de 100)</span></div>`:''}</div>
-  ${puedeAsignar?`<div class="card"><h2>Planes asignados</h2>${membresias.length?membresias.map(m=>{const p=plan(m.plan_id);return`<div class="r"><div><b>${p?planTxt(p):'Plan'}</b><small>${g(m,'fecha_inicio')} al ${g(m,'fecha_fin')} · Corte: día ${g(m,'corte_dia')||'sin configurar'} · ${g(m,'estado_pago')}</small></div><div><span class="p ${m.estado==='Activa'?'ok':'e'}">${g(m,'estado')}</span> <b>${$$(m.saldo_pendiente)}</b> <button class="btn sec" onclick="editarPlanAsignado(${m.id})">Corregir plan</button> <button class="btn sec" onclick="editarCorteSuscripcion(${m.id})">Editar corte</button>${S.me.rol==='administrador'?` <button class="btn sec" onclick="cobrar(${a.id},${m.id})">Cobrar</button>`:''} <button class="btn sec" onclick="eliminarAsignacionPlan(${m.id})">Quitar</button></div></div>`}).join(''):'<p class="empty">Aún no tiene un plan asignado.</p>'}</div>`:''}
+  ${puedeAsignar?`<div class="card"><h2>Planes asignados</h2>${membresias.length?membresias.map(m=>{const p=plan(m.plan_id);return`<div class="r"><div><b>${p?planTxt(p):'Plan'}</b><small>${g(m,'fecha_inicio')} al ${g(m,'fecha_fin')} · Corte: día ${g(m,'corte_dia')||'sin configurar'} · ${g(m,'estado_pago')}</small></div><div><span class="p ${m.estado==='Activa'?'ok':'e'}">${g(m,'estado')}</span> <b>${$$(m.saldo_pendiente)}</b> <button class="btn sec" onclick="editarPlanAsignado(${m.id})">Corregir plan</button> <button class="btn sec" onclick="editarCorteSuscripcion(${m.id})">Editar corte</button>${S.me.rol==='administrador'&&puedeCobrarMembresia(m)?` <button class="btn sec" onclick="cobrar(${a.id},${m.id})">${m.estado==='Vencida'?'Renovar y cobrar':'Cobrar'}</button>`:''} <button class="btn sec" onclick="eliminarAsignacionPlan(${m.id})">Quitar</button></div></div>`}).join(''):'<p class="empty">Aún no tiene un plan asignado.</p>'}</div>`:''}
   <div class="card"><div class="top" style="margin:0"><h2>Rendimiento</h2>${S.ev===null?'':`<button class="btn" onclick="nuevaEval(${a.id})">+ Nueva evaluación</button>`}</div>${rend(a.id)}</div>
   <div class="card"><div class="top" style="margin:0"><h2>Medidas antropométricas</h2><button class="btn sec" onclick="nuevaMedida(${a.id})">+ Nueva medición</button></div>${medidas.length?medidas.map((medida,indice)=>{
     const anterior=medidas[indice-1];
@@ -2675,7 +2684,7 @@ pagos(){
   </div>
   <p class="filter-help">La búsqueda también revisa cobros pendientes y solicitudes de pago; método y fechas filtran pagos registrados.</p>
   ${administrador?panelSolicitudesPago(solicitudes):''}
-  <div class="card"><h2>Por cobrar (${pc.length})</h2>${pc.length?pc.map(x=>`<div class="r"><div>${nom(x.a)}<small>${x.s?g(plan(x.s.plan_id),'nombre')+' · ':''}${x.e[2]}</small></div><div><span class="p ${x.e[1]}">${x.e[0]}</span>${administrador?` <button class="btn" onclick="cobrar(${x.a.id},${x.s?x.s.id:'null'})">Cobrar</button>`:''} <a class="btn sec" target="_blank" rel="noopener" href="${wa(x.a)}">WhatsApp</a></div></div>`).join(''):'<p class="empty">Nadie tiene pagos pendientes.</p>'}</div>
+  <div class="card"><h2>Por cobrar (${pc.length})</h2>${pc.length?pc.map(x=>`<div class="r"><div>${nom(x.a)}<small>${x.s?g(plan(x.s.plan_id),'nombre')+' · ':''}${x.e[2]}</small></div><div><span class="p ${x.e[1]}">${x.e[0]}</span>${administrador?` <button class="btn" onclick="cobrar(${x.a.id},${x.s?x.s.id:'null'})">${x.s?.estado==='Vencida'?'Renovar y cobrar':'Cobrar'}</button>`:''} <a class="btn sec" target="_blank" rel="noopener" href="${wa(x.a)}">WhatsApp</a></div></div>`).join(''):'<p class="empty">Nadie tiene pagos pendientes.</p>'}</div>
   <div class="card"><h2>${hayFiltroPagos?'Pagos encontrados':'Últimos pagos'} (${rec.length})</h2>${rec.length?rec.map(p=>{const a=S.al.find(x=>x.id==alDe(p));return`<div class="r"><div>${a?nom(a):'Deportista'}<small>${g(p,'metodo_pago')} · ${g(p,'fecha_pago')}</small></div><div><b>${$$(monto(p))}</b> <button class="btn sec" onclick="recibo(${p.id})">Recibo</button></div></div>`}).join(''):S.pa.length?'<p class="empty">No hay pagos que coincidan con los filtros.</p>':'<p class="empty">Todavía no hay pagos registrados.</p>'}</div>`;
 },
 'configuracion-pago'(){
