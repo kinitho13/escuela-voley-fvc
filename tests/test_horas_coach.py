@@ -352,3 +352,68 @@ def test_resumen_calcula_valor_pagado_por_valor_hora(
     assert resumen.json()["horas_trabajadas"] == 2
     assert resumen.json()["valor_pagado"] == 60000
     assert resumen.json()["detalle"][0]["valor_hora"] == 30000
+
+
+def test_categorias_simultaneas_cuentan_una_vez_en_horas_y_pago(
+    client, auth_headers, db_session
+):
+    coach, coach_headers = _crear_coach(db_session, "coach-categorias-simultaneas")
+    actualizacion = client.put(
+        f"/usuarios/{coach.id}",
+        json={
+            "username": coach.username,
+            "email": coach.email,
+            "rol": "entrenador",
+            "activo": True,
+            "alumno_ids": [],
+            "valor_hora": 30000,
+        },
+        headers=auth_headers,
+    )
+    assert actualizacion.status_code == 200
+
+    categorias = ["Sub-11", "Sub-13", "Sub-15", "Sub-17"]
+    sesiones = []
+    for categoria in categorias:
+        respuesta = client.post(
+            "/sesiones/",
+            json={
+                "categoria": categoria,
+                "fecha_hora": "2030-04-08T16:00:00",
+                "duracion_minutos": 120,
+                "coach_id": coach.id,
+            },
+            headers=auth_headers,
+        )
+        assert respuesta.status_code == 201
+        sesiones.append(respuesta.json())
+
+    for sesion in sesiones:
+        registro = client.post(
+            "/horas-coach/trabajos",
+            json={
+                "sesion_id": sesion["id"],
+                "fecha": "2030-04-08",
+                "categoria": sesion["categoria"],
+                "hora_inicio": "16:00",
+                "hora_fin": "18:00",
+            },
+            headers=coach_headers,
+        )
+        assert registro.status_code == 201
+
+    resumen = client.get(
+        "/horas-coach/resumen?desde=2030-04-08&hasta=2030-04-08",
+        headers=auth_headers,
+    )
+
+    assert resumen.status_code == 200
+    assert resumen.json()["horas_programadas"] == 2
+    assert resumen.json()["horas_trabajadas"] == 2
+    assert resumen.json()["valor_pagado"] == 60000
+    assert len(resumen.json()["detalle"]) == 1
+    detalle = resumen.json()["detalle"][0]
+    assert detalle["categoria"] == ", ".join(categorias)
+    assert detalle["sesiones_programadas"] == 1
+    assert detalle["registros"] == 4
+    assert detalle["valor_pagado"] == 60000

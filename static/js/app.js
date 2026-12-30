@@ -632,6 +632,32 @@ function asignarPlan(alumnoId){
     });
   });
 }
+function editarPlanAsignado(suscripcionId){
+  const suscripcion=S.su.find(item=>item.id===suscripcionId);
+  if(!suscripcion)return;
+  const planesDisponibles=S.pl.filter(item=>
+    item.activo!==false||Number(item.id)===Number(suscripcion.plan_id)
+  );
+  if(!planesDisponibles.length)return alert('No hay planes activos disponibles.');
+  const dialog=F('Corregir plan asignado',[
+    {n:'plan_id',l:'Plan',o:opts(planesDisponibles,item=>planTxt(item)),v:String(suscripcion.plan_id)},
+  ],async valores=>{
+    const planSeleccionado=planesDisponibles.find(item=>Number(item.id)===Number(valores.plan_id));
+    if(!planSeleccionado)throw new Error('El plan seleccionado ya no está disponible.');
+    await api(`${RUTAS.su}${suscripcion.id}`,'PUT',{
+      alumno_id:suscripcion.alumno_id,
+      plan_id:planSeleccionado.id,
+      fecha_inicio:suscripcion.fecha_inicio,
+      fecha_fin:suscripcion.fecha_fin,
+      corte_dia:suscripcion.corte_dia,
+    });
+    await load();
+  });
+  dialog.querySelector('h3').insertAdjacentHTML(
+    'afterend',
+    '<p class="sub">Se conservarán las fechas del periodo. Los abonos de este periodo seguirán aplicados al saldo; cada pago mantendrá en su historial el plan con que se registró.</p>',
+  );
+}
 async function eliminarAsignacionPlan(suscripcionId){
   const suscripcion=S.su.find(item=>item.id===suscripcionId);
   if(!suscripcion)return;
@@ -2286,10 +2312,44 @@ function detalleSesionOrganizada(sesion){
     <div class="schedule-actions"><button class="btn sec" onclick="editarSesion(${sesion.id})">Editar</button><button class="btn sec" onclick="eliminarSesion(${sesion.id})">Eliminar</button></div>
   </article>`;
 }
+function agruparSesionesCalendario(sesiones){
+  const grupos=new Map();
+  for(const sesion of sesiones){
+    const clave=sesion.coach_id==null
+      ?`sesion:${sesion.id}`
+      :JSON.stringify([sesion.coach_id,new Date(sesion.fecha_hora).getTime(),Number(sesion.duracion_minutos||60)]);
+    if(!grupos.has(clave))grupos.set(clave,[]);
+    grupos.get(clave).push(sesion);
+  }
+  return[...grupos.values()];
+}
+function detalleBloqueSesiones(sesiones){
+  if(sesiones.length===1)return detalleSesionOrganizada(sesiones[0]);
+  const sesion=sesiones[0];
+  const categorias=[...new Set(sesiones.map(item=>g(item,'categoria')))];
+  const indice=CATS.indexOf(g(sesion,'categoria'));
+  const color=coloresSesiones[indice<0?0:indice%coloresSesiones.length];
+  const fecha=new Date(sesion.fecha_hora);
+  const finalizada=fecha<new Date();
+  const hora=new Intl.DateTimeFormat('es-CO',{hour:'numeric',minute:'2-digit'}).format(fecha);
+  const duracion=Number(sesion.duracion_minutos||60);
+  return`<article class="session-agenda-item session-agenda-item--group">
+    <div class="session-agenda-time"><b>${hora}</b><span>${duracion} min</span></div>
+    <div class="session-agenda-details">
+      <div class="session-agenda-title"><i style="--session-color:${color}"></i><div class="session-agenda-categories">${categorias.map(categoria=>`<span>${categoria}</span>`).join('')}</div><span class="p ${finalizada?'e':'ok'}">${finalizada?'Finalizada':'Programada'}</span></div>
+      <p>Coach: ${g(sesion,'coach')||'Sin asignar'}</p>
+      <details class="session-agenda-group-manage">
+        <summary>Ver sesiones y acciones (${sesiones.length})</summary>
+        <div>${sesiones.map(item=>`<div class="session-agenda-group-row"><span>${g(item,'categoria')}${item.descripcion?` · ${g(item,'descripcion')}`:''}</span><div class="schedule-actions"><button class="btn sec" onclick="editarSesion(${item.id})">Editar</button><button class="btn sec" onclick="eliminarSesion(${item.id})">Eliminar</button></div></div>`).join('')}</div>
+      </details>
+    </div>
+  </article>`;
+}
 function calendarioSesiones(listaSesiones){
   const anio=mesSesiones.getFullYear(),mes=mesSesiones.getMonth();
   const claveMes=`${anio}-${String(mes+1).padStart(2,'0')}`;
   const sesionesMes=listaSesiones.filter(sesion=>String(sesion.fecha_hora).slice(0,7)===claveMes);
+  const bloquesMes=agruparSesionesCalendario(sesionesMes);
   if(!fechaSeleccionadaSesiones||!fechaSeleccionadaSesiones.startsWith(claveMes)){
     const proxima=sesionesMes.find(sesion=>new Date(sesion.fecha_hora)>=new Date());
     fechaSeleccionadaSesiones=String((proxima||sesionesMes.at(-1))?.fecha_hora||`${claveMes}-01`).slice(0,10);
@@ -2302,27 +2362,28 @@ function calendarioSesiones(listaSesiones){
     const fecha=new Date(inicioSemana);
     fecha.setDate(inicioSemana.getDate()+indice);
     const clave=fechaCalendarioSesion(fecha);
-    const sesionesDia=listaSesiones.filter(sesion=>String(sesion.fecha_hora).slice(0,10)===clave);
+    const sesionesDia=agruparSesionesCalendario(listaSesiones.filter(sesion=>String(sesion.fecha_hora).slice(0,10)===clave));
     const accesible=sesionesDia.length
-      ?`${clave}, ${sesionesDia.length} ${sesionesDia.length===1?'sesión':'sesiones'}: ${sesionesDia.map(sesion=>`${String(sesion.fecha_hora).slice(11,16)} ${g(sesion,'categoria')}`).join(', ')}`
+      ?`${clave}, ${sesionesDia.length} ${sesionesDia.length===1?'bloque':'bloques'}: ${sesionesDia.map(grupo=>`${String(grupo[0].fecha_hora).slice(11,16)} ${grupo.map(sesion=>g(sesion,'categoria')).join(', ')}`).join(', ')}`
       :clave;
     return`<button type="button" class="session-calendar-day ${fecha.getMonth()!==mes?'is-outside':''} ${clave===fechaSeleccionadaSesiones?'is-selected':''} ${clave===hoy()?'is-today':''} ${sesionesDia.length?'has-sessions':''}" aria-label="${accesible}" aria-pressed="${clave===fechaSeleccionadaSesiones}" onclick="seleccionarDiaSesion('${clave}')">
       <span class="session-calendar-day-heading"><b>${fecha.getDate()}</b>${sesionesDia.length?`<span class="session-calendar-count">${sesionesDia.length}</span>`:''}</span>
-      <span class="session-calendar-dots">${sesionesDia.slice(0,3).map(sesion=>{
+      <span class="session-calendar-dots">${sesionesDia.slice(0,3).map(grupo=>{
+        const sesion=grupo[0];
         const indice=CATS.indexOf(g(sesion,'categoria'));
         const color=coloresSesiones[indice<0?0:indice%coloresSesiones.length];
-        return`<i style="--session-color:${color}" title="${g(sesion,'categoria')}"></i>`;
+        return`<i style="--session-color:${color}" title="${grupo.map(item=>g(item,'categoria')).join(', ')}"></i>`;
       }).join('')}</span>
     </button>`;
   }).join('');
-  const sesionesSeleccionadas=listaSesiones.filter(sesion=>String(sesion.fecha_hora).slice(0,10)===fechaSeleccionadaSesiones);
+  const sesionesSeleccionadas=agruparSesionesCalendario(listaSesiones.filter(sesion=>String(sesion.fecha_hora).slice(0,10)===fechaSeleccionadaSesiones));
   const tituloDia=new Intl.DateTimeFormat('es-CO',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(new Date(`${fechaSeleccionadaSesiones}T12:00:00`));
   const agenda=sesionesSeleccionadas.length
-    ?sesionesSeleccionadas.map(detalleSesionOrganizada).join('')
+    ?sesionesSeleccionadas.map(detalleBloqueSesiones).join('')
     :'<p class="empty session-agenda-empty">No hay sesiones en esta fecha. Elige otro día del calendario.</p>';
   return`<div class="sessions-calendar-layout">
     <section class="sessions-calendar-board">
-      <div class="sessions-calendar-toolbar"><div><p class="eyebrow">CALENDARIO DE ENTRENAMIENTOS</p><h2>${tituloMes}</h2><span>${sesionesMes.length} ${sesionesMes.length===1?'sesión este mes':'sesiones este mes'}</span></div>
+      <div class="sessions-calendar-toolbar"><div><p class="eyebrow">CALENDARIO DE ENTRENAMIENTOS</p><h2>${tituloMes}</h2><span>${bloquesMes.length} ${bloquesMes.length===1?'bloque este mes':'bloques este mes'}</span></div>
         <div class="calendar-nav"><button class="btn sec" aria-label="Mes anterior" onclick="cambiarMesSesiones(-1)">‹</button><button class="btn sec" onclick="mesActualSesiones()">Hoy</button><button class="btn sec" aria-label="Mes siguiente" onclick="cambiarMesSesiones(1)">›</button></div>
       </div>
       <div class="session-calendar-grid"><div class="session-calendar-weekdays">${diasSemana}</div><div class="session-calendar-days">${dias}</div></div>
@@ -2457,7 +2518,7 @@ portal(deportistaId,seccion='rendimiento'){
   const rendimiento=`${tarjetaSesion}${panelRendimiento(asistencias,evaluaciones,a.id)}${detalleAsistencias}`;
   const cobros=`<div class="portal-columns ${pagos.length?'':'single'}"><section class="card"><div class="section-heading"><div><p class="eyebrow">ESTADO DE CUENTA</p><h2>Planes y pagos pendientes</h2></div></div>${obligaciones.length?`<p class="sub">Saldo pendiente: <b>${$$(saldoTotal)}</b></p>${obligaciones.map(item=>`<div class="r"><div><b>${g(item,'plan')}</b><small>${g(item,'estado_pago')} · vence ${g(item,'fecha_fin')}${Number(item.recargo_extemporaneo)>0?' · incluye recargo de '+$$(item.recargo_extemporaneo):''}</small></div><div><b>${$$(item.saldo_pendiente)}</b> <button class="btn sec" onclick="pagarObligacion(${item.suscripcion_id},'NEQUI')">NEQUI</button> <button class="btn sec" onclick="pagarObligacion(${item.suscripcion_id},'DAVIPLATA')">DAVIPLATA</button></div></div>`).join('')}`:'<p class="empty">No hay saldos pendientes.</p>'}</section>
     ${pagos.length?`<section class="card"><h2>Pagos confirmados</h2>${pagos.map(item=>`<div class="r"><div><b>${$$(item.monto)}</b><small>${g(item,'metodo_pago')} · ${g(item,'fecha_pago')} · ${g(item,'referencia')}</small></div><button class="btn sec" onclick="verReciboPortal(${item.id})">Ver recibo</button></div>`).join('')}</section>`:''}</div>
-    ${solicitudes.length?`<section class="card"><div class="top" style="margin:0"><h2>Comprobantes enviados</h2><button class="btn sec" onclick="actualizarPagosPortal()">Actualizar</button></div>${solicitudes.map(item=>`<div class="r"><div><b>${g(item,'medio_pago')} · ${$$(item.monto)}</b><small>${g(item,'creado_en')} · ${g(item,'estado')}</small>${item.observacion_admin?`<small>Motivo: ${g(item,'observacion_admin')}</small>`:''}</div><div><span class="p ${item.estado==='Aprobada'?'ok':item.estado==='Rechazada'?'e':'w'}">${g(item,'estado')}</span>${item.tiene_comprobante?` <button class="btn sec" onclick="verComprobantePropio(${item.id})">Ver comprobante</button>`:''}</div></div>`).join('')}</section>`:''}`;
+    ${solicitudes.length?`<section class="card"><div class="top" style="margin:0"><h2>Comprobantes enviados</h2><button class="btn sec" onclick="actualizarPagosPortal()">Actualizar</button></div>${solicitudes.map(item=>`<div class="r"><div><b>${g(item,'plan')} · ${g(item,'medio_pago')} · ${$$(item.monto)}</b><small>${g(item,'creado_en')} · ${g(item,'estado')}${item.revisado_en?` · Revisado ${fechaCorta(String(item.revisado_en).slice(0,10))}`:''}</small>${item.observacion_admin?`<small>Motivo: ${g(item,'observacion_admin')}</small>`:''}</div><div><span class="p ${item.estado==='Aprobada'?'ok':item.estado==='Rechazada'?'e':'w'}">${item.estado==='Aprobada'?'Pago aprobado':g(item,'estado')}</span>${item.tiene_comprobante?` <button class="btn sec" onclick="verComprobantePropio(${item.id})">Ver comprobante</button>`:''}</div></div>`).join('')}</section>`:''}`;
   return`<div class="portal-heading"><div><p class="eyebrow">${acudiente?'PANEL FAMILIAR':'MI ESPACIO DEPORTIVO'}</p><h1>${titulo}</h1><p class="sub">${descripcion}</p></div>${selector}</div>
     <section class="performance-hero"><div class="performance-profile">${avatar(a)}<div><p class="eyebrow">PERFIL DEPORTIVO</p><h2>${nom(a)}</h2><p>${g(a,'categoria')} · Documento ${g(a,'documento')}</p><p>Ingreso al club: ${fechaCorta(g(a,'fecha_ingreso'))}</p></div></div><span class="performance-tag">${icon(seccion==='cobros'?'wallet':'chart')} ${seccion==='cobros'?'Estado de cuenta':'Seguimiento deportivo'}</span></section>
     ${uniforme}
@@ -2534,7 +2595,7 @@ alumno(id){
   return`<a href="#alumnos" style="color:var(--b);font-weight:600;text-decoration:none">Volver a deportistas</a>
   <div class="top" style="margin-top:10px"><div><h1>${nom(a)}</h1><p class="sub">${g(a,'categoria')} · ${edad}Doc. ${g(a,'documento')||'Pendiente'}${act(a)?'':' · Inactivo'}</p>${pendientes.length?`<p class="p w" role="status">⚠ Datos pendientes: ${esc(pendientes.join(', '))}</p>`:''}</div><div>${S.me.rol==='administrador'?`<button class="btn" onclick="cobrar(${a.id})">Cobrar</button>`:''}${puedeAsignar?` <button class="btn" onclick="asignarPlan(${a.id})">Asignar plan</button>`:''}${pe?` <button class="btn sec" onclick="gestionarDocumentosAlumno(${a.id})">Documentación</button> <button class="btn sec" onclick="editarAlumno(${a.id})">Editar datos</button> <button class="btn sec" onclick="estadoAlumno(${a.id},${!act(a)})">${act(a)?'Desactivar':'Activar'}</button>`:''}${puedeEliminar?` <button class="btn danger" onclick="eliminarDeportista(${a.id})">${icon('trash',15)} Eliminar deportista</button>`:''}</div></div>
   <div class="g"><div class="k"><b>${pctAs(asi)}%</b><span>Asistencia</span></div><div class="k"><span class="p ${e[1]}">${e[0]}</span><br><span>${e[2]}</span></div>${ev.length?`<div class="k hi"><b>${prom(ev[ev.length-1]).toFixed(1)}</b><span>Rendimiento (de 100)</span></div>`:''}</div>
-  ${puedeAsignar?`<div class="card"><h2>Planes asignados</h2>${membresias.length?membresias.map(m=>{const p=plan(m.plan_id);return`<div class="r"><div><b>${p?planTxt(p):'Plan'}</b><small>${g(m,'fecha_inicio')} al ${g(m,'fecha_fin')} · Corte: día ${g(m,'corte_dia')||'sin configurar'} · ${g(m,'estado_pago')}</small></div><div><span class="p ${m.estado==='Activa'?'ok':'e'}">${g(m,'estado')}</span> <b>${$$(m.saldo_pendiente)}</b> <button class="btn sec" onclick="editarCorteSuscripcion(${m.id})">Editar corte</button>${S.me.rol==='administrador'?` <button class="btn sec" onclick="cobrar(${a.id},${m.id})">Cobrar</button>`:''} <button class="btn sec" onclick="eliminarAsignacionPlan(${m.id})">Quitar</button></div></div>`}).join(''):'<p class="empty">Aún no tiene un plan asignado.</p>'}</div>`:''}
+  ${puedeAsignar?`<div class="card"><h2>Planes asignados</h2>${membresias.length?membresias.map(m=>{const p=plan(m.plan_id);return`<div class="r"><div><b>${p?planTxt(p):'Plan'}</b><small>${g(m,'fecha_inicio')} al ${g(m,'fecha_fin')} · Corte: día ${g(m,'corte_dia')||'sin configurar'} · ${g(m,'estado_pago')}</small></div><div><span class="p ${m.estado==='Activa'?'ok':'e'}">${g(m,'estado')}</span> <b>${$$(m.saldo_pendiente)}</b> <button class="btn sec" onclick="editarPlanAsignado(${m.id})">Corregir plan</button> <button class="btn sec" onclick="editarCorteSuscripcion(${m.id})">Editar corte</button>${S.me.rol==='administrador'?` <button class="btn sec" onclick="cobrar(${a.id},${m.id})">Cobrar</button>`:''} <button class="btn sec" onclick="eliminarAsignacionPlan(${m.id})">Quitar</button></div></div>`}).join(''):'<p class="empty">Aún no tiene un plan asignado.</p>'}</div>`:''}
   <div class="card"><div class="top" style="margin:0"><h2>Rendimiento</h2>${S.ev===null?'':`<button class="btn" onclick="nuevaEval(${a.id})">+ Nueva evaluación</button>`}</div>${rend(a.id)}</div>
   <div class="card"><div class="top" style="margin:0"><h2>Medidas antropométricas</h2><button class="btn sec" onclick="nuevaMedida(${a.id})">+ Nueva medición</button></div>${medidas.length?medidas.map((medida,indice)=>{
     const anterior=medidas[indice-1];
@@ -2636,13 +2697,13 @@ horas(){
     .sort((a,b)=>String(a.fecha_hora).localeCompare(String(b.fecha_hora)));
   const registros=S.horas_trabajadas||[];
   const panelHorarios=`<div class="card"><div class="section-heading"><div><h2>${administrador?'Asignación semanal de categorías':'Mis categorías asignadas'}</h2><p class="sub">Configura la disponibilidad semanal de cada coach para organizar horarios y sesiones.</p></div>${administrador?'<button class="btn" onclick="formularioHorarioCoach()">+ Asignar horario</button>':''}</div>${horarios.length?horarios.map(horario=>`<div class="r"><div><b>${administrador?`${g(horario,'coach')} · `:''}${g(horario,'categoria')}</b><small>${diasSemana[Number(horario.dia_semana)]||'Día sin configurar'} · ${g(horario,'hora_inicio').slice(0,5)}–${g(horario,'hora_fin').slice(0,5)}</small></div>${administrador?`<div><button class="btn sec" onclick="editarHorarioCoach(${horario.id})">Editar</button> <button class="btn sec" onclick="eliminarHorarioCoach(${horario.id})">Eliminar</button></div>`:''}</div>`).join(''):`<p class="empty">${administrador?'No hay disponibilidad semanal configurada. Asigna un horario para organizar la programación.':'Aún no tienes disponibilidad semanal configurada. Contacta a administración para organizarla.'}</p>`}</div>`;
-  return`<div class="top"><div><h1>Control de horas de coaches</h1><p class="sub">Las horas programadas se calculan desde las sesiones vigentes; las trabajadas deben registrarse sobre esa misma sesión.</p></div><button class="btn" onclick="formularioHoraTrabajada()">+ Registrar horas trabajadas</button></div>
+  return`<div class="top"><div><h1>Control de horas de coaches</h1><p class="sub">El tiempo simultáneo se cuenta una sola vez, aunque incluya varias categorías; el pago se calcula por las horas reales del coach.</p></div><button class="btn" onclick="formularioHoraTrabajada()">+ Registrar horas trabajadas</button></div>
     ${panelHorarios}
     ${administrador?`<div class="card"><h2>Valor hora por coach</h2><p class="sub">Define o actualiza la tarifa que se usa para calcular el valor pagado en el rango del reporte.</p>${coachesActivos.length?coachesActivos.map(coach=>`<div class="r"><div><b>${g(coach,'username')}</b><small>Valor actual: ${$$(Number(coach.valor_hora||0))} por hora</small></div><button class="btn sec" onclick="editarValorHoraCoach(${coach.id})">Editar valor hora</button></div>`).join(''):'<p class="empty">No hay coaches activos.</p>'}</div>`:''}
-    <div class="card"><h2>Sesiones vigentes · ${sesionesVigentes.length}</h2><p class="sub">Asigna el coach y la duración editando cada sesión; estos datos alimentan automáticamente las horas programadas.</p>${sesionesVigentes.length?sesionesVigentes.map(sesion=>`<div class="r"><div><b>${g(sesion,'categoria')} · ${fechaSesion(sesion.fecha_hora)}</b><small>${g(sesion,'coach')||'Sin coach asignado'} · ${Number(sesion.duracion_minutos||60)} minutos programados</small></div>${administrador?`<button class="btn sec" onclick="editarSesion(${sesion.id})">${sesion.coach_id?'Editar sesión':'Asignar coach'}</button>`:''}</div>`).join(''):'<p class="empty">No hay sesiones vigentes en este rango. Programa sesiones para calcular las horas previstas.</p>'}</div>
+    <div class="card"><h2>Sesiones vigentes · ${sesionesVigentes.length}</h2><p class="sub">Asigna el coach y la duración editando cada sesión. Cuando varias categorías coinciden en horario para el mismo coach, el tiempo del comparativo se contabiliza una sola vez.</p>${sesionesVigentes.length?sesionesVigentes.map(sesion=>`<div class="r"><div><b>${g(sesion,'categoria')} · ${fechaSesion(sesion.fecha_hora)}</b><small>${g(sesion,'coach')||'Sin coach asignado'} · ${Number(sesion.duracion_minutos||60)} minutos programados</small></div>${administrador?`<button class="btn sec" onclick="editarSesion(${sesion.id})">${sesion.coach_id?'Editar sesión':'Asignar coach'}</button>`:''}</div>`).join(''):'<p class="empty">No hay sesiones vigentes en este rango. Programa sesiones para calcular las horas previstas.</p>'}</div>
     <div class="card"><h2>Comparativo de horas</h2><div class="f"><label>Desde<input type="date" value="${esc(desdeHorasCoach)}" onchange="cambiarRangoHorasCoach('desde',this.value)"></label><label>Hasta<input type="date" value="${esc(hastaHorasCoach)}" onchange="cambiarRangoHorasCoach('hasta',this.value)"></label></div>
       <div class="metrics-grid"><div class="metric-card"><span>Horas programadas</span><b>${Number(resumen.horas_programadas||0).toFixed(2)}</b></div><div class="metric-card"><span>Horas trabajadas</span><b>${Number(resumen.horas_trabajadas||0).toFixed(2)}</b></div><div class="metric-card featured"><span>Diferencia (trabajadas − programadas)</span><b>${Number(resumen.diferencia||0).toFixed(2)}</b></div><div class="metric-card"><span>Valor a pagar</span><b>${$$(Number(resumen.valor_pagado||0))}</b></div></div>
-      ${resumen.detalle?.length?`<div class="hours-table"><div class="hours-table-head"><b>Coach</b><b>Categoría</b><b>Programadas</b><b>Trabajadas</b><b>Valor/hora</b><b>Valor pagado</b><b>Diferencia</b></div>${resumen.detalle.map(item=>`<div class="hours-table-row"><span>${g(item,'coach')}</span><span>${g(item,'categoria')}</span><span>${Number(item.sesiones_programadas||0)} sesiones · ${Number(item.horas_programadas).toFixed(2)} h</span><span>${Number(item.horas_trabajadas).toFixed(2)} h</span><span>${$$(Number(item.valor_hora||0))}</span><b>${$$(Number(item.valor_pagado||0))}</b><span class="p ${item.diferencia<0?'w':'ok'}">${Number(item.diferencia).toFixed(2)} h</span></div>`).join('')}</div>`:'<p class="empty">No hay sesiones asignadas ni reportes en este rango.</p>'}
+      ${resumen.detalle?.length?`<div class="hours-table"><div class="hours-table-head"><b>Coach</b><b>Categorías</b><b>Bloques programados</b><b>Horas trabajadas</b><b>Valor/hora</b><b>Pago por tiempo real</b><b>Diferencia</b></div>${resumen.detalle.map(item=>`<div class="hours-table-row"><span>${g(item,'coach')}</span><span>${g(item,'categoria')}</span><span>${Number(item.sesiones_programadas||0)} bloques · ${Number(item.horas_programadas).toFixed(2)} h</span><span>${Number(item.horas_trabajadas).toFixed(2)} h</span><span>${$$(Number(item.valor_hora||0))}</span><b>${$$(Number(item.valor_pagado||0))}</b><span class="p ${item.diferencia<0?'w':'ok'}">${Number(item.diferencia).toFixed(2)} h</span></div>`).join('')}</div>`:'<p class="empty">No hay sesiones asignadas ni reportes en este rango.</p>'}
     </div>
     <div class="card"><h2>Registro de trabajo (${registros.length})</h2>${registros.length?registros.map(item=>`<div class="r"><div><b>${g(item,'coach')} · ${g(item,'categoria')}</b><small>${fechaCorta(g(item,'fecha'))} · ${g(item,'hora_inicio').slice(0,5)}–${g(item,'hora_fin').slice(0,5)} · ${Number(item.horas).toFixed(2)} h</small><small>Registró: ${g(item,'registrado_por')}${item.observacion?' · '+g(item,'observacion'):''}</small></div><button class="btn sec" onclick="editarHorasTrabajadas(${item.id})">Editar</button></div>`).join(''):'<p class="empty">No hay horas registradas en este rango.</p>'}</div>`;
 },
@@ -2724,6 +2785,21 @@ function listaNotificaciones(){
       detalle:'Hay soportes de compra pendientes de validar.',
       cantidad:compras.length,
     });
+    const pagosAprobados=S.mis_solicitudes_pago.filter(item=>{
+      if(item.estado!=='Aprobada'||!item.revisado_en)return false;
+      const revisado=Date.parse(item.revisado_en);
+      const antiguedad=Date.now()-revisado;
+      return Number.isFinite(revisado)&&antiguedad>=0&&antiguedad<=30*24*60*60*1000;
+    });
+    for(const item of pagosAprobados){
+      const alumno=S.al.find(deportista=>deportista.id===item.alumno_id);
+      items.push({
+        href:'#cobros',
+        titulo:'Pago aprobado',
+        detalle:`${g(item,'plan')} · ${alumno?nom(alumno):'Deportista'} · ${$$(item.monto)} · ${fechaCorta(String(item.revisado_en).slice(0,10))}`,
+        cantidad:1,
+      });
+    }
   }
   return items;
 }
@@ -2939,6 +3015,7 @@ Object.assign(window,{
   nuevaMedida,
   nuevoAlumno,
   asignarPlan,
+  editarPlanAsignado,
   eliminarAsignacionPlan,
   nuevoAcceso,
   nuevoPlan,

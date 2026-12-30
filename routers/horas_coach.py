@@ -222,6 +222,22 @@ def _validar_sesion_sin_registro(
         )
 
 
+def _horas_sin_solapamiento(intervalos: list[tuple[datetime, datetime]]) -> float:
+    if not intervalos:
+        return 0.0
+    ordenados = sorted(intervalos)
+    inicio_actual, fin_actual = ordenados[0]
+    segundos = 0.0
+    for inicio, fin in ordenados[1:]:
+        if inicio <= fin_actual:
+            fin_actual = max(fin_actual, fin)
+            continue
+        segundos += (fin_actual - inicio_actual).total_seconds()
+        inicio_actual, fin_actual = inicio, fin
+    segundos += (fin_actual - inicio_actual).total_seconds()
+    return segundos / 3600
+
+
 @router.get("/horarios", response_model=list[HorarioCoachResponse])
 def listar_horarios(
     db: Session = Depends(get_db),
@@ -493,45 +509,50 @@ def resumen_horas(
 
     agrupados = {}
     for sesion in sesiones:
-        clave = (sesion.coach_id, sesion.categoria)
-        grupo = agrupados.setdefault(clave, {
-            "horas_programadas": 0.0,
-            "horas_trabajadas": 0.0,
+        grupo = agrupados.setdefault(sesion.coach_id, {
+            "categorias": set(),
+            "intervalos_programados": [],
+            "intervalos_trabajados": [],
+            "sesiones_programadas": set(),
             "registros": 0,
-            "sesiones_programadas": 0,
         })
-        grupo["horas_programadas"] += sesion.duracion_minutos / 60
-        grupo["sesiones_programadas"] += 1
+        inicio_sesion = sesion.fecha_hora
+        fin_sesion = inicio_sesion + timedelta(minutes=sesion.duracion_minutos)
+        grupo["categorias"].add(sesion.categoria)
+        grupo["intervalos_programados"].append((inicio_sesion, fin_sesion))
+        grupo["sesiones_programadas"].add((inicio_sesion, fin_sesion))
 
     for registro in registros:
-        clave = (registro.coach_id, registro.categoria)
-        grupo = agrupados.setdefault(clave, {
-            "horas_programadas": 0.0,
-            "horas_trabajadas": 0.0,
+        grupo = agrupados.setdefault(registro.coach_id, {
+            "categorias": set(),
+            "intervalos_programados": [],
+            "intervalos_trabajados": [],
+            "sesiones_programadas": set(),
             "registros": 0,
-            "sesiones_programadas": 0,
         })
-        grupo["horas_trabajadas"] += (
-            datetime.combine(registro.fecha, registro.hora_fin)
-            - datetime.combine(registro.fecha, registro.hora_inicio)
-        ).total_seconds() / 3600
+        grupo["categorias"].add(registro.categoria)
+        grupo["intervalos_trabajados"].append((
+            datetime.combine(registro.fecha, registro.hora_inicio),
+            datetime.combine(registro.fecha, registro.hora_fin),
+        ))
         grupo["registros"] += 1
 
     coaches_por_id = {coach.id: coach for coach in coaches}
     detalle = []
-    for (coach_id, categoria), valores in sorted(agrupados.items()):
+    for coach_id, valores in sorted(agrupados.items()):
         coach = coaches_por_id[coach_id]
         valor_hora = float(coach.valor_hora or 0)
-        horas_trabajadas = round(valores["horas_trabajadas"], 2)
+        horas_programadas = _horas_sin_solapamiento(valores["intervalos_programados"])
+        horas_trabajadas = _horas_sin_solapamiento(valores["intervalos_trabajados"])
         detalle.append({
             "coach_id": coach_id,
             "coach": coach.username,
-            "categoria": categoria,
-            "horas_programadas": round(valores["horas_programadas"], 2),
+            "categoria": ", ".join(sorted(valores["categorias"])),
+            "horas_programadas": round(horas_programadas, 2),
             "horas_trabajadas": horas_trabajadas,
-            "diferencia": round(valores["horas_trabajadas"] - valores["horas_programadas"], 2),
+            "diferencia": round(horas_trabajadas - horas_programadas, 2),
             "registros": valores["registros"],
-            "sesiones_programadas": valores["sesiones_programadas"],
+            "sesiones_programadas": len(valores["sesiones_programadas"]),
             "valor_hora": round(valor_hora, 2),
             "valor_pagado": round(horas_trabajadas * valor_hora, 2),
         })

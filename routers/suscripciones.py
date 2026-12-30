@@ -56,10 +56,9 @@ def respuestas_suscripciones(
         ).all()
     }
     pagos_por_periodo = {
-        (suscripcion_id, plan_id, periodo_inicio, periodo_fin): Decimal(str(total or 0))
-        for suscripcion_id, plan_id, periodo_inicio, periodo_fin, total in db.query(
+        (suscripcion_id, periodo_inicio, periodo_fin): Decimal(str(total or 0))
+        for suscripcion_id, periodo_inicio, periodo_fin, total in db.query(
             models.PagoModel.suscripcion_id,
-            models.PagoModel.plan_id,
             models.PagoModel.periodo_inicio,
             models.PagoModel.periodo_fin,
             func.sum(models.PagoModel.monto),
@@ -67,7 +66,6 @@ def respuestas_suscripciones(
             models.PagoModel.suscripcion_id.in_(suscripcion_ids)
         ).group_by(
             models.PagoModel.suscripcion_id,
-            models.PagoModel.plan_id,
             models.PagoModel.periodo_inicio,
             models.PagoModel.periodo_fin,
         ).all()
@@ -85,7 +83,7 @@ def respuestas_suscripciones(
             else plan.precio or 0
         ))
         total_pagado = pagos_por_periodo.get(
-            (suscripcion.id, suscripcion.plan_id, suscripcion.fecha_inicio, suscripcion.fecha_fin),
+            (suscripcion.id, suscripcion.fecha_inicio, suscripcion.fecha_fin),
             Decimal("0"),
         )
         recargo = Decimal(str(suscripcion.recargo_extemporaneo or 0))

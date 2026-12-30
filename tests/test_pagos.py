@@ -324,6 +324,25 @@ def test_solicitud_de_transferencia_solo_registra_pago_al_aprobar(
     )
     alumno, suscripcion = _crear_membresia(client, auth_headers, "55557771", "Alumno transferencia")
     alumno_headers = _crear_acceso_alumno(client, auth_headers, alumno, "alumno-transferencia")
+    acceso_acudiente = client.post(
+        "/usuarios/",
+        json={
+            "username": "acudiente-transferencia",
+            "email": "acudiente-transferencia@example.com",
+            "password": "secure-pass",
+            "rol": "acudiente",
+            "alumno_ids": [alumno["id"]],
+        },
+        headers=auth_headers,
+    )
+    assert acceso_acudiente.status_code == 201
+    login_acudiente = client.post(
+        "/token",
+        data={"username": "acudiente-transferencia", "password": "secure-pass"},
+    )
+    acudiente_headers = {
+        "Authorization": f"Bearer {login_acudiente.json()['access_token']}"
+    }
     assert _habilitar_transferencias(client, auth_headers).status_code == 200
 
     config = client.get("/portal/configuracion-pago", headers=alumno_headers)
@@ -373,6 +392,14 @@ def test_solicitud_de_transferencia_solo_registra_pago_al_aprobar(
     assert historial.status_code == 200
     assert historial.json()[0]["alumno_id"] == alumno["id"]
     assert historial.json()[0]["estado"] == "Aprobada"
+    assert historial.json()[0]["plan"] == "Plan transferencia"
+    assert historial.json()[0]["revisado_en"]
+    historial_acudiente = client.get(
+        "/portal/mis-solicitudes-pago", headers=acudiente_headers
+    )
+    assert historial_acudiente.status_code == 200
+    assert historial_acudiente.json()[0]["estado"] == "Aprobada"
+    assert historial_acudiente.json()[0]["revisado_en"] == historial.json()[0]["revisado_en"]
 
     ingreso = next(
         item for item in client.get(

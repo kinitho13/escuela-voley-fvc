@@ -21,7 +21,6 @@ def calcular_saldo_suscripcion(db: Session, suscripcion, plan, hoy: date | None 
         func.coalesce(func.sum(models.PagoModel.monto), 0)
     ).filter(
         models.PagoModel.suscripcion_id == suscripcion.id,
-        models.PagoModel.plan_id == suscripcion.plan_id,
         models.PagoModel.periodo_inicio == suscripcion.fecha_inicio,
         models.PagoModel.periodo_fin == suscripcion.fecha_fin,
     ).scalar() or 0))

@@ -150,11 +150,13 @@ class SolicitudPagoPropiaResponse(BaseModel):
     id: int
     suscripcion_id: int
     alumno_id: int
+    plan: str
     monto: Decimal
     medio_pago: str
     estado: str
     observacion_admin: Optional[str]
     creado_en: str
+    revisado_en: Optional[str]
     tiene_comprobante: bool
 
 
@@ -586,20 +588,24 @@ def mis_solicitudes_pago(
     ).filter(
         models.SuscripcionModel.alumno_id.in_(vinculados)
     ).order_by(models.SolicitudPagoModel.creado_en.desc()).all()
-    return [
-        SolicitudPagoPropiaResponse(
+    salida = []
+    for solicitud in solicitudes:
+        suscripcion = db.get(models.SuscripcionModel, solicitud.suscripcion_id)
+        plan = db.get(models.PlanModel, suscripcion.plan_id) if suscripcion else None
+        salida.append(SolicitudPagoPropiaResponse(
             id=solicitud.id,
             suscripcion_id=solicitud.suscripcion_id,
-            alumno_id=db.get(models.SuscripcionModel, solicitud.suscripcion_id).alumno_id,
+            alumno_id=suscripcion.alumno_id if suscripcion else 0,
+            plan=plan.nombre if plan else "Plan no disponible",
             monto=solicitud.monto,
             medio_pago=solicitud.medio_pago,
             estado=solicitud.estado,
             observacion_admin=solicitud.observacion_admin,
             creado_en=solicitud.creado_en.isoformat(),
+            revisado_en=solicitud.revisado_en.isoformat() if solicitud.revisado_en else None,
             tiene_comprobante=bool(solicitud.comprobante),
-        )
-        for solicitud in solicitudes
-    ]
+        ))
+    return salida
 
 
 @portal_router.get("/mis-solicitudes-pago/{solicitud_id}/comprobante")

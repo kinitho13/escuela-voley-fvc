@@ -427,10 +427,16 @@ button:disabled{opacity:.6;cursor:wait}
 .session-agenda-details{min-width:0}
 .session-agenda-title{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 .session-agenda-title>b{min-width:0;font-size:11px}
+.session-agenda-categories{display:flex;flex-wrap:wrap;gap:4px;min-width:0}
+.session-agenda-categories>span{padding:3px 6px;border-radius:6px;background:var(--bg);font-size:10px;font-weight:700}
 .session-agenda-title .p{padding:2px 6px;font-size:9px}
 .session-agenda-details>p,.session-agenda-details>small{display:block;margin-top:4px;color:var(--m);font-size:10px;overflow-wrap:anywhere}
 .session-agenda-item .schedule-actions{grid-column:2;justify-content:flex-start}
 .session-agenda-item .schedule-actions .btn{padding:5px 8px;font-size:11px}
+.session-agenda-group-manage{margin-top:6px}
+.session-agenda-group-manage>summary{color:var(--b);font-size:10px;font-weight:700;cursor:pointer}
+.session-agenda-group-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--l);font-size:10px}
+.session-agenda-group-row:last-child{border-bottom:0}
 .session-agenda-empty{padding:16px 4px;font-size:12px}
 .sessions-list{display:grid;gap:12px}
 .sessions-list-day{overflow:hidden;border:1px solid var(--l);border-radius:11px;background:var(--c)}

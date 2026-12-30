@@ -156,6 +156,69 @@ def test_estado_de_vigencia_y_edicion_de_membresia(client, auth_headers):
     assert response.json()["estado"] == "Activa"
 
 
+def test_corregir_plan_asignado_conserva_abonos_del_periodo_y_el_historial(
+    client, auth_headers
+):
+    alumno = client.post(
+        "/alumnos/",
+        json={
+            "documento": "44445563",
+            "nombre_completo": "Alumno cambio de plan",
+            "categoria": "Juvenil",
+        },
+        headers=auth_headers,
+    ).json()
+    plan_incorrecto = client.post(
+        "/planes/",
+        json={"nombre": "Plan incorrecto", "precio": 50000, "duracion_dias": 30},
+        headers=auth_headers,
+    ).json()
+    plan_correcto = client.post(
+        "/planes/",
+        json={"nombre": "Plan correcto", "precio": 70000, "duracion_dias": 30},
+        headers=auth_headers,
+    ).json()
+    fecha_inicio = date.today()
+    fecha_fin = fecha_inicio + timedelta(days=30)
+    suscripcion = client.post(
+        "/suscripciones/",
+        json={
+            "alumno_id": alumno["id"],
+            "plan_id": plan_incorrecto["id"],
+            "fecha_inicio": fecha_inicio.isoformat(),
+            "fecha_fin": fecha_fin.isoformat(),
+        },
+        headers=auth_headers,
+    ).json()
+    pago = client.post(
+        "/pagos/",
+        json={
+            "suscripcion_id": suscripcion["id"],
+            "monto": 20000,
+            "fecha_pago": fecha_inicio.isoformat(),
+            "metodo_pago": "NEQUI",
+        },
+        headers=auth_headers,
+    )
+    assert pago.status_code == 201
+
+    corregida = client.put(
+        f"/suscripciones/{suscripcion['id']}",
+        json={
+            "alumno_id": alumno["id"],
+            "plan_id": plan_correcto["id"],
+            "fecha_inicio": fecha_inicio.isoformat(),
+            "fecha_fin": fecha_fin.isoformat(),
+        },
+        headers=auth_headers,
+    )
+
+    assert corregida.status_code == 200
+    assert corregida.json()["plan_id"] == plan_correcto["id"]
+    assert corregida.json()["saldo_pendiente"] == "50000.00"
+    assert client.get("/pagos/", headers=auth_headers).json()[0]["plan_id"] == plan_incorrecto["id"]
+
+
 def test_suscripcion_valida_corte_de_pago_1_o_15(client, auth_headers):
     alumno = client.post(
         "/alumnos/",
